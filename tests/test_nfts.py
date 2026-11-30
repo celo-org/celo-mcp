@@ -199,7 +199,10 @@ def test_uris_substitute_erc1155_id_and_use_the_gateway():
     assert _resolve_uri("https://x/{id}.json", 255) == (
         "https://x/" + "0" * 62 + "ff.json"
     )
-    assert _resolve_uri("ipfs://QmA/1.json", 1) == "https://ipfs.filebase.io/ipfs/QmA/1.json"
+    assert (
+        _resolve_uri("ipfs://QmA/1.json", 1)
+        == "https://ipfs.filebase.io/ipfs/QmA/1.json"
+    )
     assert _resolve_uri("ipfs://ipfs/QmA", 1) == "https://ipfs.filebase.io/ipfs/QmA"
     assert _resolve_uri("https://x/1.json", 1) == "https://x/1.json"
     assert (
