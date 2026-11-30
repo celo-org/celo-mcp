@@ -1,7 +1,9 @@
 """Contract addresses and configurations for Celo blockchain.
 
-Every address here was resolved from the on-chain Celo Registry at
-0x000000000000000000000000000000000000ce10 rather than copied from docs.
+The core contracts were resolved from the on-chain Celo Registry at
+0x000000000000000000000000000000000000ce10 rather than copied from docs. The
+ERC-8004 registries are not in the Registry: their addresses come from the Celo
+docs and were checked to hold verified code on both networks.
 """
 
 MAINNET = "mainnet"
@@ -14,6 +16,9 @@ MAINNET_ADDRESSES = {
     "Election": "0x8D6677192144292870907E3Fa8A5527fE55A7ff6",
     "Validators": "0xaEb865bCa93DdC8F47b8e29F40C5399cE34d0C58",
     "Accounts": "0x7d21685C17607338b313a7174bAb6620baD0aaB7",
+    # ERC-8004 Trustless Agents registries
+    "IdentityRegistry8004": "0x8004A169FB4a3325136EB29fA0ceB6D2e539a432",
+    "ReputationRegistry8004": "0x8004BAa17C55a88189AE136b182e5fdA19dE9b63",
 }
 
 # Celo Sepolia (chain ID 11142220) replaces Alfajores, which is sunset: its
@@ -24,6 +29,9 @@ CELO_SEPOLIA_ADDRESSES = {
     "Election": "0xeB8B626f3A76174f4576bb47429c47EfDED7C211",
     "Validators": "0x5E7b295bd8D80625e2cCac97C98123aaEB5E7Ea5",
     "Accounts": "0x44957232699ca060B607E77083bDACD350d6b6d1",
+    # ERC-8004 Trustless Agents registries
+    "IdentityRegistry8004": "0x8004A818BFB912233c491871b3d84c89A494BD9e",
+    "ReputationRegistry8004": "0x8004B663056A597Dffe9eCcC1965A193B7388713",
 }
 
 # Default to mainnet
