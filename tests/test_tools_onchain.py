@@ -115,6 +115,12 @@ async def test_every_read_tool_returns_a_valid_result():
             "get_validator_groups": {"page_size": 2},
             "get_validator_group_details": {"group_address": group},
             "get_total_staking_info": {},
+            "get_x402_facilitator_support": {"network": "mainnet"},
+            # The facilitator answers a plain GET with 200, so this exercises
+            # the non-402 path against a real server.
+            "get_x402_payment_requirements": {
+                "url": "https://api.x402.celo.org/supported"
+            },
             "get_agent_identity": {"agent_id": AGENT_WITH_FEEDBACK},
             "get_agent_reputation": {"agent_id": AGENT_WITH_FEEDBACK},
         }

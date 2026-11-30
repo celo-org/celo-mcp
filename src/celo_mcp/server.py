@@ -25,6 +25,7 @@ from .agents import AgentService
 from .agents.models import AgentIdentity, AgentReputation
 from .blockchain_data import BlockchainDataService
 from .config import get_settings
+from .config.x402 import FACILITATOR_URLS
 from .contracts import ContractService
 from .contracts.models import ContractCallResult, FunctionCall, GasEstimate
 from .faucet import SUPPORTED_NETWORKS, FaucetService
@@ -46,6 +47,8 @@ from .tokens.models import StableTokenBalances, TokenBalance, TokenInfo
 from .transactions import TransactionService
 from .transactions.models import GasFeeData, TransactionEstimate, TransactionRequest
 from .utils import setup_logging
+from .x402 import SUPPORTED_METHODS, X402Service
+from .x402.models import X402FacilitatorSupport, X402PaymentRequirements
 
 logger = logging.getLogger(__name__)
 
@@ -71,6 +74,7 @@ governance_service: GovernanceService = None
 staking_service: StakingService = None
 agent_service: AgentService = None
 mento_service: MentoService = None
+x402_service: X402Service = None
 faucet_service: FaucetService = None
 
 
@@ -731,6 +735,69 @@ def _tool_definitions() -> list[Tool]:
                 "required": ["agent_id"],
             },
         ),
+        # x402 discovery (read-only: never pays)
+        Tool(
+            name="get_x402_payment_requirements",
+            description=(
+                "Read the x402 payment terms a URL asks for, without paying. "
+                "Requests the URL with no payment header and, on HTTP 402, "
+                "decodes the offers: scheme, network, payTo, asset, atomic "
+                "amount, timeout and extra, plus the price in whole tokens "
+                "when the asset is on the Celo facilitator's supported list. "
+                "Handles x402 v2 (payment-required header) and v1 (accepts in "
+                "the body). A non-402 response returns is_x402 false with the "
+                "status code. HTTPS on port 443 to public hosts only; no URL "
+                "credentials; redirects are not followed; no body is sent; "
+                "10 second deadline; responses capped at 64 KiB. This server never "
+                "pays: use the result to decide whether to pay from your own "
+                "wallet."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "url": {
+                        "type": "string",
+                        "description": "HTTPS URL of the paid resource.",
+                    },
+                    "method": {
+                        "type": "string",
+                        "description": (
+                            "HTTP method to request the terms with. No body is "
+                            "sent either way."
+                        ),
+                        "enum": list(SUPPORTED_METHODS),
+                        "default": "GET",
+                    },
+                },
+                "required": ["url"],
+            },
+        ),
+        Tool(
+            name="get_x402_facilitator_support",
+            description=(
+                "List what the Celo x402 facilitator settles on a network: "
+                "each scheme/network kind with its protocol version, "
+                "extensions, default asset and supported assets (address, "
+                "symbol, decimals, EIP-712 name and version, transfer method: "
+                "eip3009 or permit2). Read from the facilitator's /supported "
+                "endpoint."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "network": {
+                        "type": "string",
+                        "description": (
+                            "mainnet (api.x402.celo.org) or testnet "
+                            "(api.x402.sepolia.celo.org, Celo Sepolia)."
+                        ),
+                        "enum": list(FACILITATOR_URLS),
+                        "default": "mainnet",
+                    },
+                },
+                "required": [],
+            },
+        ),
         # Faucet operations
         Tool(
             name="request_faucet_funds",
@@ -824,6 +891,8 @@ OUTPUT_MODELS: dict[str, type[BaseModel]] = {
     "get_validator_group_details": ValidatorGroup,
     "get_agent_identity": AgentIdentity,
     "get_agent_reputation": AgentReputation,
+    "get_x402_payment_requirements": X402PaymentRequirements,
+    "get_x402_facilitator_support": X402FacilitatorSupport,
     "request_faucet_funds": FaucetRequestResult,
     "get_faucet_request_status": FaucetStatusResult,
 }
@@ -864,6 +933,8 @@ TOOL_TITLES: dict[str, str] = {
     "get_total_staking_info": "Network staking totals",
     "get_agent_identity": "ERC-8004 agent identity",
     "get_agent_reputation": "ERC-8004 agent reputation",
+    "get_x402_payment_requirements": "x402 payment terms of a URL",
+    "get_x402_facilitator_support": "x402 facilitator supported assets",
     "request_faucet_funds": "Request testnet CELO",
     "get_faucet_request_status": "Faucet request status",
 }
@@ -1057,6 +1128,15 @@ TOOL_HANDLERS: dict[str, Callable[[dict[str, Any]], Awaitable[Any]]] = {
     "get_agent_reputation": lambda a: agent_service.get_agent_reputation(
         _agent_id(a), _tag(a, "tag1"), _tag(a, "tag2")
     ),
+    # x402 discovery
+    "get_x402_payment_requirements": (
+        lambda a: x402_service.get_payment_requirements(
+            a["url"], a.get("method", "GET")
+        )
+    ),
+    "get_x402_facilitator_support": (
+        lambda a: x402_service.get_facilitator_support(a.get("network", "mainnet"))
+    ),
     # Faucet
     "request_faucet_funds": lambda a: faucet_service.request_funds(
         a["beneficiary"], a.get("network", "celo-sepolia"), a.get("wait", True)
@@ -1160,7 +1240,7 @@ def init_services() -> None:
     global transaction_service, governance_service, staking_service, agent_service
     global faucet_service
     global transaction_service, governance_service, staking_service, faucet_service
-    global mento_service
+    global mento_service, x402_service
 
     # Setup logging
     setup_logging()
@@ -1178,6 +1258,8 @@ def init_services() -> None:
     staking_service = StakingService(client)
     agent_service = AgentService(client)
     mento_service = MentoService(client)
+
+    x402_service = X402Service()
 
     # The faucet is reached over plain HTTP and never touches an RPC endpoint,
     # so it takes no client.

@@ -77,7 +77,7 @@ Celo runs a public instance of this server over Streamable HTTP:
 https://mcp.celo.org/mcp
 ```
 
-It exposes the 25 read-only tools against Celo mainnet, with no authentication
+It exposes the 27 read-only tools against Celo mainnet, with no authentication
 and no faucet. Connect from any remote-capable MCP client, for example:
 
 ```bash
@@ -146,9 +146,10 @@ celo-mcp-server
 
 The list below is what the server registers; `tests/test_readme_tools.py` fails
 if the two drift apart. Every tool except `request_faucet_funds` only reads from
-the chain: nothing here signs or sends a transaction. The two faucet tools are
-only listed when `CELO_MCP_FAUCET_API_KEY` is set, so a server without a key
-exposes 25 read-only tools.
+the chain, apart from the two x402 tools, which read third-party HTTPS
+endpoints (a seller's URL and the Celo facilitator): nothing here signs or
+sends a transaction. The two faucet tools are only listed when
+`CELO_MCP_FAUCET_API_KEY` is set, so a server without a key exposes 27 read-only tools.
 
 #### Blockchain Data Operations
 
@@ -288,18 +289,34 @@ Read-only views over the [ERC-8004](https://docs.celo.org/build-on-celo/build-wi
     - Summarise the feedback clients left for an agent: the client addresses, the feedback count, the aggregate value with its decimals (also pre-scaled in `summary_value_formatted`), and every non-revoked feedback entry. An agent with no clients returns an empty summary
     - Parameters: `agent_id`, `tag1` (optional), `tag2` (optional)
 
+#### x402 Operations
+
+Read-only discovery for [x402](https://x402.org) paid APIs on Celo. The server
+never pays: it reads a seller's terms and the facilitator's asset list so an
+agent can decide whether to pay from its own wallet.
+
+26. **get_x402_payment_requirements**
+
+    - Request a URL without a payment header and decode the HTTP 402 terms: scheme, network, `pay_to`, asset, atomic `amount`, timeout, `extra`, plus `amount_formatted` when the asset is on the Celo facilitator's list. Handles x402 v2 (`payment-required` header) and v1 (`accepts` in the body); a non-402 response returns `is_x402: false` with the status code
+    - HTTPS on port 443 only, to hosts that resolve to public addresses (the vetted address is pinned for the connection); no URL credentials, no redirects, no request body, never sends `X-PAYMENT` or `payment-signature`; one 10 s deadline for the whole exchange, response capped at 64 KiB and the header at 16 KiB
+    - Parameters: `url`, `method` (optional, GET or POST, default GET)
+
+27. **get_x402_facilitator_support**
+    - List the kinds the Celo x402 facilitator settles: scheme, network, protocol version, extensions, default asset and supported assets with symbol, decimals and transfer method
+    - Parameters: `network` (optional, mainnet or testnet, default mainnet)
+
 #### Faucet Operations
 
 Both faucet tools are testnet-only and require `CELO_MCP_FAUCET_API_KEY` (see
 [Faucet access](#faucet-access) below).
 
-26. **request_faucet_funds**
+28. **request_faucet_funds**
 
     - Request testnet CELO for an address. Returns the payout transaction hash if it lands while the request is open, otherwise a `request_key` to poll with
     - Sends **3 CELO** per request, and **CELO only** — no USDm or other stablecoins
     - Parameters: `beneficiary`, `network` (optional, only celo-sepolia), `wait` (optional, default true)
 
-27. **get_faucet_request_status**
+29. **get_faucet_request_status**
     - Check whether a queued faucet request has paid out
     - Parameters: `request_key`, `network` (optional, only celo-sepolia)
 
