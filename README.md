@@ -262,7 +262,8 @@ Read-only views over the [ERC-8004](https://docs.celo.org/build-on-celo/build-wi
 
 21. **get_agent_identity**
 
-    - Resolve an agent by id: the owner of its ERC-721 token, its agent wallet, its registration URI, and the registration JSON behind that URI when it is `https://` or `ipfs://` (fetched with a 10 s timeout and a 256 KiB cap; anything else leaves `registration` null and explains why in `registration_error`)
+    - Resolve an agent by id: the owner of its ERC-721 token, its agent wallet, its registration URI, and the registration JSON behind that URI when it is `https://` on a public host or `ipfs://`. Fetches have a 10 s deadline and a 256 KiB cap and do not follow redirects; anything else (other schemes, `data:` URIs, redirects, private or local hosts, oversize or non-JSON files) leaves `registration` null and explains why in `registration_error`
+    - `ipfs://` URIs are fetched through the gateway in `CELO_MCP_IPFS_GATEWAY` (a URL prefix the CID is appended to; default `https://ipfs.filebase.io/ipfs/`). Whether they resolve depends on that gateway: `ipfs.io` and `dweb.link` rate-limit fresh IPs with 429, so point the setting at your own node or a pinning service's gateway for anything load-bearing
     - An unregistered id is an error ("Agent not found"), not a traceback
     - Parameters: `agent_id`
 

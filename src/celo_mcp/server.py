@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+import re
 from collections.abc import Awaitable, Callable
 from datetime import datetime
 from typing import Any
@@ -570,9 +571,14 @@ def _tool_definitions() -> list[Tool]:
                 "Resolve an AI agent registered in the ERC-8004 Identity "
                 "Registry on Celo: the owner of the agent token, its agent "
                 "wallet, its registration URI, and the registration JSON "
-                "behind that URI when it is an https:// or ipfs:// link "
-                "(fetched with a 10 second timeout and a 256 KiB cap). Reads "
-                "the mainnet registry, or the Celo Sepolia one in testnet mode."
+                "behind that URI when it is an https:// link to a public host "
+                "or an ipfs:// link (fetched through the gateway configured in "
+                "CELO_MCP_IPFS_GATEWAY, so ipfs:// depends on that gateway "
+                "serving). Fetches have a 10 second deadline and a 256 KiB "
+                "cap and do not follow redirects; a failed fetch leaves "
+                "registration null with the reason in registration_error. "
+                "Reads the mainnet registry, or the Celo Sepolia one in "
+                "testnet mode."
             ),
             inputSchema={
                 "type": "object",
@@ -834,17 +840,31 @@ async def _get_account(arguments: dict[str, Any]) -> dict[str, Any]:
 
 
 def _agent_id(arguments: dict[str, Any]) -> int:
-    """Read agent_id as a non-negative integer; digit strings are accepted."""
+    """Read agent_id as a non-negative uint256; plain digit strings are accepted."""
     value = arguments["agent_id"]
-    if isinstance(value, bool) or not isinstance(value, int | str):
-        raise ValueError("agent_id must be a non-negative integer")
-    try:
+    if isinstance(value, str):
+        if not re.fullmatch(r"[0-9]+", value):
+            raise ValueError("agent_id must be a non-negative integer")
         agent_id = int(value)
-    except ValueError:
-        raise ValueError("agent_id must be a non-negative integer") from None
+    elif isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError("agent_id must be a non-negative integer")
+    else:
+        agent_id = value
     if agent_id < 0:
         raise ValueError("agent_id must be a non-negative integer")
+    if agent_id >= 2**256:
+        raise ValueError("agent_id must be below 2**256")
     return agent_id
+
+
+def _tag(arguments: dict[str, Any], name: str) -> str:
+    """Read an optional tag filter, which must be a string when given."""
+    value = arguments.get(name, "")
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise ValueError(f"{name} must be a string")
+    return value
 
 
 async def _get_celo_balances(arguments: dict[str, Any]) -> list[dict[str, Any]]:
@@ -924,7 +944,7 @@ TOOL_HANDLERS: dict[str, Callable[[dict[str, Any]], Awaitable[Any]]] = {
     # ERC-8004 agents
     "get_agent_identity": lambda a: agent_service.get_agent_identity(_agent_id(a)),
     "get_agent_reputation": lambda a: agent_service.get_agent_reputation(
-        _agent_id(a), a.get("tag1", ""), a.get("tag2", "")
+        _agent_id(a), _tag(a, "tag1"), _tag(a, "tag2")
     ),
     # Faucet
     "request_faucet_funds": lambda a: faucet_service.request_funds(

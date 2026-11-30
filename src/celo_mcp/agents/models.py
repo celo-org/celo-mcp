@@ -29,8 +29,10 @@ class AgentIdentity(BaseModel):
     registration: dict[str, Any] | None = Field(
         None,
         description=(
-            "The registration JSON fetched from agent_uri. Only https:// and "
-            "ipfs:// URIs are fetched; null otherwise or when the fetch failed."
+            "The registration JSON fetched from agent_uri. Only https:// URIs "
+            "on public hosts and ipfs:// URIs (through the configured gateway) "
+            "are fetched, without following redirects; null otherwise or when "
+            "the fetch failed."
         ),
     )
     registration_error: str | None = Field(
@@ -76,8 +78,9 @@ class AgentReputation(BaseModel):
     summary_value: int | str | None = Field(
         None,
         description=(
-            "Raw aggregate feedback value from getSummary; a string when "
-            "above 2^53, null when there are no clients"
+            "Average feedback value as returned by getSummary, scaled by "
+            "summary_value_decimals; a string when above 2^53, null when "
+            "there are no clients"
         ),
     )
     summary_value_decimals: int | None = Field(
@@ -86,8 +89,9 @@ class AgentReputation(BaseModel):
     summary_value_formatted: str | None = Field(
         None,
         description=(
-            "summary_value divided by 10**summary_value_decimals, as a decimal "
-            "string; null when there are no clients"
+            "The average feedback value: summary_value divided by "
+            "10**summary_value_decimals, as a decimal string; null when there "
+            "are no clients"
         ),
     )
     feedback: list[FeedbackEntry] = Field(

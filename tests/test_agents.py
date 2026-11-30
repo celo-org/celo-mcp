@@ -1,10 +1,12 @@
 """ERC-8004 reads: identity and reputation of an agent, offline.
 
-The registries are faked at w3.eth.contract so the ABI encoding path is the
-real one but no node is consulted, and registration files are served from an
-httpx.MockTransport. Issue #69.
+The registries are faked at w3.eth.contract: the service's calls are recorded
+and answered from a script, so no node is consulted and no ABI is encoded.
+Registration files are served from an httpx.MockTransport and hostnames are
+resolved by an injected table, so nothing here touches the network. Issue #69.
 """
 
+import asyncio
 import json
 from types import SimpleNamespace
 
@@ -15,6 +17,7 @@ from web3.exceptions import ContractLogicError
 
 from celo_mcp import server
 from celo_mcp.agents import AgentService
+from celo_mcp.agents import service as agent_service_module
 from celo_mcp.agents.service import REGISTRATION_MAX_BYTES
 from celo_mcp.config.contracts import CELO_SEPOLIA_ADDRESSES, MAINNET_ADDRESSES
 
@@ -79,7 +82,27 @@ class _FakeEth:
         return [call for addr, log in self.calls if addr == address for call in log]
 
 
-def _service(network, registries, handler=None):
+# Hostname -> addresses, standing in for DNS. example.org is public; the
+# others resolve to ranges a public fetch must never reach.
+HOSTS = {
+    "example.org": ["93.184.216.34"],
+    "gw.example": ["93.184.216.35"],
+    "intranet.example": ["10.0.0.5"],
+    "half-private.example": ["93.184.216.34", "192.168.1.9"],
+    "metadata.example": ["169.254.169.254"],
+    "mapped.example": ["::ffff:10.1.2.3"],
+}
+GATEWAY = "https://gw.example/ipfs/"
+
+
+def _resolve(host):
+    try:
+        return HOSTS[host]
+    except KeyError:
+        raise OSError(f"unknown host {host}") from None
+
+
+def _service(network, registries, handler=None, ipfs_gateway=GATEWAY):
     eth = _FakeEth(registries)
     client = SimpleNamespace(
         network=network,
@@ -87,7 +110,10 @@ def _service(network, registries, handler=None):
         w3=SimpleNamespace(eth=eth),
     )
     transport = httpx.MockTransport(handler) if handler else None
-    return AgentService(client, transport=transport), eth
+    service = AgentService(
+        client, transport=transport, ipfs_gateway=ipfs_gateway, resolver=_resolve
+    )
+    return service, eth
 
 
 def _identity_registry(uri, owner=OWNER, wallet=WALLET):
@@ -158,18 +184,55 @@ async def test_identity_follows_the_network_to_the_sepolia_registry():
     assert result.registration_error is None
 
 
-async def test_ipfs_uris_are_fetched_through_the_public_gateway():
+async def test_ipfs_uris_are_fetched_through_the_configured_gateway():
     handler = _serve_registration()
     service, _ = _service(
         "mainnet",
         {MAINNET_IDENTITY: _identity_registry("ipfs://bafyexample/agent.json")},
         handler,
+        ipfs_gateway="https://my-node.example:8080/ipfs",
     )
 
     result = await service.get_agent_identity(1)
 
-    assert handler.requests == ["https://ipfs.io/ipfs/bafyexample/agent.json"]
+    assert handler.requests == [
+        "https://my-node.example:8080/ipfs/bafyexample/agent.json"
+    ]
     assert result.registration == REGISTRATION
+
+
+def test_the_gateway_comes_from_the_settings_by_default(monkeypatch):
+    monkeypatch.delenv("CELO_MCP_IPFS_GATEWAY", raising=False)
+    client = SimpleNamespace(network="mainnet", w3=None)
+
+    default = AgentService(client).ipfs_gateway
+    assert default.startswith("https://") and default.endswith("/ipfs/")
+
+    monkeypatch.setenv("CELO_MCP_IPFS_GATEWAY", "https://pin.example/ipfs/")
+    assert AgentService(client).ipfs_gateway == "https://pin.example/ipfs/"
+
+
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "ipfs://bafy/../../admin",
+        "ipfs://bafy?x=1",
+        "ipfs://bafy#frag",
+        "ipfs://user@bafy",
+        "ipfs://",
+    ],
+)
+async def test_ipfs_paths_are_restricted_to_plain_segments(uri):
+    handler = _serve_registration()
+    service, _ = _service(
+        "mainnet", {MAINNET_IDENTITY: _identity_registry(uri)}, handler
+    )
+
+    result = await service.get_agent_identity(1)
+
+    assert handler.requests == []
+    assert result.registration is None
+    assert "ipfs:// URI is not a CID" in result.registration_error
 
 
 async def test_other_uri_schemes_are_not_fetched():
@@ -212,6 +275,149 @@ async def test_a_bad_registration_file_leaves_registration_null(handler, expecte
     assert result.owner == OWNER
     assert result.registration is None
     assert expected in result.registration_error
+
+
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "https://[::1/x",
+        "https://",
+        "https:///agent.json",
+        "https://exa mple.org/agent.json",
+        "https://example.org:99999/agent.json",
+        # These pass urlsplit and resolve; httpx itself raises InvalidURL.
+        "https://example.org/agent\x00.json",
+        "https://example.org/agent\x7f.json",
+        "https:// example.org/x",
+    ],
+)
+async def test_a_malformed_url_leaves_registration_null(uri):
+    handler = _serve_registration()
+    service, _ = _service(
+        "mainnet", {MAINNET_IDENTITY: _identity_registry(uri)}, handler
+    )
+
+    result = await service.get_agent_identity(1)
+
+    assert result.owner == OWNER
+    assert result.agent_uri == uri
+    assert result.registration is None
+    assert result.registration_error
+    assert handler.requests == []
+
+
+# --- SSRF -------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("status", [301, 302, 307, 308])
+async def test_redirects_are_not_followed(status):
+    def handler(request):
+        handler.requests.append(str(request.url))
+        return httpx.Response(
+            status, headers={"Location": "http://169.254.169.254/latest/meta-data"}
+        )
+
+    handler.requests = []
+    service, _ = _service(
+        "mainnet",
+        {MAINNET_IDENTITY: _identity_registry("https://example.org/agent.json")},
+        handler,
+    )
+
+    result = await service.get_agent_identity(1)
+
+    assert handler.requests == ["https://example.org/agent.json"]
+    assert result.registration is None
+    assert f"redirects (HTTP {status})" in result.registration_error
+
+
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "https://intranet.example/agent.json",
+        "https://half-private.example/agent.json",
+        "https://metadata.example/agent.json",
+        "https://mapped.example/agent.json",
+        "https://10.0.0.1/agent.json",
+        "https://127.0.0.1/agent.json",
+        "https://[::1]/agent.json",
+        "https://[fe80::1]/agent.json",
+        "https://[::ffff:192.168.0.1]/agent.json",
+        "https://0.0.0.0/agent.json",
+        "https://localhost/agent.json",
+        "https://api.localhost/agent.json",
+        "https://LOCALHOST/agent.json",
+    ],
+)
+async def test_private_and_local_hosts_are_never_fetched(uri):
+    handler = _serve_registration()
+    service, _ = _service(
+        "mainnet", {MAINNET_IDENTITY: _identity_registry(uri)}, handler
+    )
+
+    result = await service.get_agent_identity(1)
+
+    assert handler.requests == []
+    assert result.registration is None
+    assert "private or local address" in result.registration_error
+
+
+async def test_userinfo_in_the_url_is_refused():
+    handler = _serve_registration()
+    uri = "https://example.org@intranet.example/agent.json"
+    service, _ = _service(
+        "mainnet", {MAINNET_IDENTITY: _identity_registry(uri)}, handler
+    )
+
+    result = await service.get_agent_identity(1)
+
+    assert handler.requests == []
+    assert result.registration is None
+    assert "userinfo" in result.registration_error
+
+
+async def test_an_unresolvable_host_leaves_registration_null():
+    handler = _serve_registration()
+    service, _ = _service(
+        "mainnet",
+        {MAINNET_IDENTITY: _identity_registry("https://nowhere.example/x")},
+        handler,
+    )
+
+    result = await service.get_agent_identity(1)
+
+    assert handler.requests == []
+    assert result.registration is None
+    assert "cannot resolve nowhere.example" in result.registration_error
+
+
+async def test_the_fetch_has_a_total_deadline(monkeypatch):
+    # A slow-drip server: each chunk arrives inside httpx's per-operation
+    # timeout, but the whole body would take far longer than the deadline.
+    monkeypatch.setattr(agent_service_module, "REGISTRATION_TIMEOUT_SECONDS", 0.2)
+
+    async def drip():
+        for _ in range(100):
+            await asyncio.sleep(0.05)
+            yield b"x"
+
+    async def handler(request):
+        return httpx.Response(200, content=drip())
+
+    service, _ = _service(
+        "mainnet",
+        {MAINNET_IDENTITY: _identity_registry("https://example.org/agent.json")},
+        handler,
+    )
+
+    start = asyncio.get_running_loop().time()
+    result = await service.get_agent_identity(1)
+    elapsed = asyncio.get_running_loop().time() - start
+
+    assert result.owner == OWNER
+    assert result.registration is None
+    assert "timed out after 0.2 s" in result.registration_error
+    assert elapsed < 2
 
 
 async def test_a_registration_timeout_leaves_registration_null():
@@ -392,7 +598,9 @@ async def test_an_unknown_agent_is_an_is_error_result(monkeypatch):
     assert result.structured_content is None
 
 
-@pytest.mark.parametrize("bad", [-1, "abc", True, 1.5, None])
+@pytest.mark.parametrize(
+    "bad", [-1, "abc", True, 1.5, None, "1_0", " 1 ", "+1", "-1", "0x10", "１"]
+)
 async def test_a_malformed_agent_id_is_rejected_before_any_call(monkeypatch, bad):
     service, eth = _service("mainnet", {})
     monkeypatch.setattr(server, "agent_service", service)
@@ -401,6 +609,40 @@ async def test_a_malformed_agent_id_is_rejected_before_any_call(monkeypatch, bad
 
     assert result.is_error is True
     assert "agent_id must be a non-negative integer" in result.content[0].text
+    assert eth.requested == []
+
+
+@pytest.mark.parametrize("bad", [2**256, str(2**256), 2**300])
+async def test_an_agent_id_at_or_above_uint256_is_rejected_cleanly(monkeypatch, bad):
+    service, eth = _service("mainnet", {})
+    monkeypatch.setattr(server, "agent_service", service)
+
+    result = await server.call_tool_result("get_agent_identity", {"agent_id": bad})
+
+    assert result.is_error is True
+    assert result.content[0].text == "Error: agent_id must be below 2**256"
+    assert eth.requested == []
+
+
+async def test_a_digit_string_agent_id_reads_that_agent(mainnet_services):
+    result = await server.call_tool_result("get_agent_identity", {"agent_id": "10"})
+
+    assert result.is_error is not True
+    assert result.structured_content["agent_id"] == "10"
+
+
+@pytest.mark.parametrize("tag", ["tag1", "tag2"])
+@pytest.mark.parametrize("bad", [1, ["a"], {"a": 1}, True])
+async def test_non_string_tags_are_rejected_before_any_call(monkeypatch, tag, bad):
+    service, eth = _service("mainnet", {})
+    monkeypatch.setattr(server, "agent_service", service)
+
+    result = await server.call_tool_result(
+        "get_agent_reputation", {"agent_id": 1, tag: bad}
+    )
+
+    assert result.is_error is True
+    assert result.content[0].text == f"Error: {tag} must be a string"
     assert eth.requested == []
 
 

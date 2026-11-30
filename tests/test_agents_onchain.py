@@ -18,10 +18,12 @@ pytestmark = pytest.mark.skipif(
     reason="set RUN_ONCHAIN_TESTS=1 to run live chain checks",
 )
 
-# Mainnet agent 1 is the lowest id with a non-empty getClients(): 12 clients
-# and 3 feedback entries when this was written. Feedback can be revoked but
-# clients are never removed, so the count check below stays valid.
+# Mainnet agent 1 is the lowest id with a non-empty getClients(). Feedback can
+# be revoked but clients are never removed, so the checks below stay valid.
 AGENT_WITH_FEEDBACK = 1
+# Mainnet agent 15's tokenURI is an ipfs:// CID; it proves the default gateway
+# in CELO_MCP_IPFS_GATEWAY actually serves.
+AGENT_WITH_IPFS_URI = 15
 UNREGISTERED_AGENT = 99_999_999
 
 
@@ -57,6 +59,23 @@ async def test_identity_and_reputation_resolve_for_an_agent_with_feedback():
     assert rep["summary_value_formatted"] is not None
     assert len(rep["feedback"]) >= 1
     assert all(entry["revoked"] is False for entry in rep["feedback"])
+
+
+async def test_an_ipfs_registration_resolves_through_the_default_gateway(
+    monkeypatch,
+):
+    monkeypatch.delenv("CELO_MCP_IPFS_GATEWAY", raising=False)
+    server.init_services()
+
+    async with Client(server.server) as client:
+        result = await client.call_tool(
+            "get_agent_identity", {"agent_id": AGENT_WITH_IPFS_URI}
+        )
+
+    ident = result.structured_content
+    assert ident["agent_uri"].startswith("ipfs://")
+    assert ident["registration"] is not None, ident["registration_error"]
+    assert ident["registration_error"] is None
 
 
 async def test_an_unregistered_agent_is_an_error_not_a_traceback():

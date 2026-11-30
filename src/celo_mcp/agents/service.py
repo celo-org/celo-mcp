@@ -6,17 +6,31 @@ with ABI fragments for just the functions used, and the addresses follow
 `client.network` so testnet mode reads the Celo Sepolia registries.
 
 Every function signature here was checked against the live mainnet contracts.
+
+The registration URI is attacker-controlled: anyone can register an agent with
+any tokenURI, and a hosted server fetching it is a server-side request forgery
+surface. So only https:// is fetched directly, redirects are not followed, URLs
+with userinfo are refused, and the host is resolved and refused if any address
+is loopback, private, link-local or otherwise not a public unicast address.
+ipfs:// goes through the operator-configured gateway, which is trusted as
+configured, with the CID path restricted to plain path characters.
 """
 
 import asyncio
+import ipaddress
 import json
 import logging
+import re
+import socket
+from collections.abc import Callable
 from decimal import Decimal
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 from web3.exceptions import ContractLogicError
 
+from ..config import get_settings
 from ..config.contracts import get_contract_address
 from ..contracts.service import _to_json_safe
 from .models import AgentIdentity, AgentReputation, FeedbackEntry
@@ -27,10 +41,17 @@ IDENTITY_REGISTRY = "IdentityRegistry8004"
 REPUTATION_REGISTRY = "ReputationRegistry8004"
 
 ZERO_ADDRESS = "0x0000000000000000000000000000000000000000"
-IPFS_GATEWAY = "https://ipfs.io/ipfs/"
 
+# Total deadline for one registration fetch, DNS lookup included. httpx's own
+# timeout is per socket operation, which a slow-drip server can stretch out.
 REGISTRATION_TIMEOUT_SECONDS = 10.0
 REGISTRATION_MAX_BYTES = 256 * 1024
+
+# What may follow ipfs:// once the gateway prefix is prepended: a CID and an
+# optional path of plain segments. No query, fragment, userinfo or dot segments.
+_IPFS_PATH = re.compile(r"[A-Za-z0-9._~-]+(?:/[A-Za-z0-9._~-]+)*")
+
+Resolver = Callable[[str], list[str]]
 
 _VIEW = {"type": "function", "stateMutability": "view"}
 
@@ -105,28 +126,54 @@ def _format_with_decimals(value: int, decimals: int) -> str:
     return format(Decimal(value).scaleb(-decimals), "f")
 
 
-def _registration_url(uri: str) -> str | None:
-    """The URL to fetch a registration from, or None for schemes we leave alone."""
-    if uri.startswith("https://"):
-        return uri
-    if uri.startswith("ipfs://"):
-        return IPFS_GATEWAY + uri[len("ipfs://") :].lstrip("/")
-    return None
+def _resolve_host(host: str) -> list[str]:
+    """Every address a hostname resolves to, as strings."""
+    infos = socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)
+    return [info[4][0] for info in infos]
+
+
+def _is_public_address(text: str) -> bool:
+    """Whether an IP address is one a public fetch may legitimately reach."""
+    address = ipaddress.ip_address(text)
+    mapped = getattr(address, "ipv4_mapped", None)
+    if mapped is not None:
+        address = mapped
+    return not (
+        address.is_private
+        or address.is_loopback
+        or address.is_link_local
+        or address.is_multicast
+        or address.is_reserved
+        or address.is_unspecified
+    )
 
 
 class AgentService:
     """Read ERC-8004 agent identities and reputation."""
 
-    def __init__(self, client, transport: httpx.BaseTransport | None = None):
+    def __init__(
+        self,
+        client,
+        transport: httpx.BaseTransport | None = None,
+        ipfs_gateway: str | None = None,
+        resolver: Resolver | None = None,
+    ):
         """Initialize the agent service.
 
         Args:
             client: Celo blockchain client; its network picks the registries.
             transport: httpx transport override. Tests use this to serve
                 registration files from a mock instead of the network.
+            ipfs_gateway: URL prefix for ipfs:// URIs. Defaults to the
+                CELO_MCP_IPFS_GATEWAY setting.
+            resolver: hostname -> addresses, used for the private-address
+                check. Defaults to the system resolver; tests inject one.
         """
         self.client = client
         self._transport = transport
+        gateway = ipfs_gateway or get_settings().ipfs_gateway
+        self.ipfs_gateway = gateway if gateway.endswith("/") else gateway + "/"
+        self._resolve = resolver or _resolve_host
 
     def _registry(self, name: str, abi: list[dict[str, Any]]):
         address = get_contract_address(name, self.client.network)
@@ -237,6 +284,8 @@ class AgentService:
         ]
         return result
 
+    # --- registration files -------------------------------------------------
+
     async def _fetch_registration(
         self, uri: str
     ) -> tuple[dict[str, Any] | None, str | None]:
@@ -246,16 +295,17 @@ class AgentService:
         failure, so a bad or unreachable registration file never fails the
         identity read that found it.
         """
-        url = _registration_url(uri)
-        if url is None:
-            return None, (
-                "Registration not fetched: only https:// and ipfs:// URIs are fetched"
-            )
-
         try:
-            body = await self._download(url)
-        except httpx.HTTPError as e:
-            logger.warning(f"Could not fetch agent registration from {url}: {e}")
+            async with asyncio.timeout(REGISTRATION_TIMEOUT_SECONDS):
+                url = await self._registration_url(uri)
+                body = await self._download(url)
+        except TimeoutError:
+            return None, (
+                "Could not fetch registration: timed out after "
+                f"{REGISTRATION_TIMEOUT_SECONDS:g} s"
+            )
+        except (httpx.HTTPError, httpx.InvalidURL) as e:
+            logger.warning(f"Could not fetch agent registration for {uri!r}: {e}")
             return None, f"Could not fetch registration: {e}"
         except ValueError as e:
             return None, str(e)
@@ -268,17 +318,82 @@ class AgentService:
             return None, "Registration is not a JSON object"
         return registration, None
 
+    async def _registration_url(self, uri: str) -> str:
+        """Turn an agent URI into a URL that is safe to fetch.
+
+        Raises:
+            ValueError: The scheme is not fetched, the URL is malformed or
+                carries userinfo, or its host is not a public address.
+        """
+        if uri.startswith("ipfs://"):
+            path = uri[len("ipfs://") :].lstrip("/")
+            if not _IPFS_PATH.fullmatch(path) or {".", ".."} & set(path.split("/")):
+                raise ValueError(
+                    "Registration not fetched: the ipfs:// URI is not a CID with "
+                    "an optional plain path"
+                )
+            # The gateway is operator configuration, so it is not subjected to
+            # the public-address check: a local IPFS node is a valid choice.
+            return self.ipfs_gateway + path
+
+        if not uri.startswith("https://"):
+            raise ValueError(
+                "Registration not fetched: only https:// and ipfs:// URIs are fetched"
+            )
+
+        parts = urlsplit(uri)
+        if parts.username is not None or parts.password is not None:
+            raise ValueError(
+                "Registration not fetched: URIs with userinfo are not fetched"
+            )
+        host = parts.hostname
+        if not host:
+            raise ValueError("Registration not fetched: the URI has no host")
+        try:
+            parts.port
+        except ValueError as e:
+            raise ValueError(f"Registration not fetched: {e}") from e
+        await self._check_public_host(host)
+        return uri
+
+    async def _check_public_host(self, host: str) -> None:
+        if host == "localhost" or host.endswith(".localhost"):
+            raise ValueError(
+                "Registration not fetched: the URI points at a private or local address"
+            )
+        try:
+            ipaddress.ip_address(host)
+            addresses = [host]
+        except ValueError:
+            try:
+                addresses = await asyncio.to_thread(self._resolve, host)
+            except (socket.gaierror, OSError) as e:
+                raise ValueError(
+                    f"Could not fetch registration: cannot resolve {host}: {e}"
+                ) from e
+        if not addresses:
+            raise ValueError(f"Could not fetch registration: cannot resolve {host}")
+        if not all(_is_public_address(a) for a in addresses):
+            raise ValueError(
+                "Registration not fetched: the URI points at a private or local address"
+            )
+
     async def _download(self, url: str) -> bytes:
-        """GET a URL, refusing bodies above REGISTRATION_MAX_BYTES."""
+        """GET a URL once, no redirects, refusing bodies above the size cap."""
         kwargs: dict[str, Any] = {
             "timeout": REGISTRATION_TIMEOUT_SECONDS,
-            "follow_redirects": True,
+            "follow_redirects": False,
         }
         if self._transport is not None:
             kwargs["transport"] = self._transport
 
         async with httpx.AsyncClient(**kwargs) as client:
             async with client.stream("GET", url) as response:
+                if 300 <= response.status_code < 400:
+                    raise ValueError(
+                        "Registration not fetched: the URI redirects (HTTP "
+                        f"{response.status_code}) and redirects are not followed"
+                    )
                 if response.status_code >= 400:
                     raise ValueError(
                         f"Could not fetch registration: HTTP {response.status_code}"
