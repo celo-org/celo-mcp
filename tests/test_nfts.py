@@ -39,7 +39,7 @@ from celo_mcp.nfts.service import (
 CONTRACT = "0x9f46B8290A6D41B28dA037aDE0C3eBe24a5D1160"
 OWNER = "0x29a6520A99656e5b17A34471D5d458eFD3696695"
 OTHER = "0x0000000000000000000000000000000000000001"
-GATEWAY = "https://ipfs.io/ipfs/"
+GATEWAY = "https://ipfs.filebase.io/ipfs/"
 
 METADATA = {
     "name": "Punk #1",
@@ -199,8 +199,8 @@ def test_uris_substitute_erc1155_id_and_use_the_gateway():
     assert _resolve_uri("https://x/{id}.json", 255) == (
         "https://x/" + "0" * 62 + "ff.json"
     )
-    assert _resolve_uri("ipfs://QmA/1.json", 1) == "https://ipfs.io/ipfs/QmA/1.json"
-    assert _resolve_uri("ipfs://ipfs/QmA", 1) == "https://ipfs.io/ipfs/QmA"
+    assert _resolve_uri("ipfs://QmA/1.json", 1) == "https://ipfs.filebase.io/ipfs/QmA/1.json"
+    assert _resolve_uri("ipfs://ipfs/QmA", 1) == "https://ipfs.filebase.io/ipfs/QmA"
     assert _resolve_uri("https://x/1.json", 1) == "https://x/1.json"
     assert (
         _resolve_uri("ipfs://QmA", 1, "https://gw.example/ipfs")
@@ -338,13 +338,13 @@ async def test_erc721_token_carries_owner_uri_and_fetched_metadata():
         metadata={
             "name": "Punk #1",
             "description": "A punk",
-            "image": "https://ipfs.io/ipfs/QmImage/1.png",
+            "image": "https://ipfs.filebase.io/ipfs/QmImage/1.png",
             "attributes": [{"trait_type": "Hat", "value": "Cap"}],
         },
-        metadata_uri="https://ipfs.io/ipfs/QmMeta/1.json",
+        metadata_uri="https://ipfs.filebase.io/ipfs/QmMeta/1.json",
         metadata_error=None,
     )
-    assert served.requests == ["https://ipfs.io/ipfs/QmMeta/1.json"]
+    assert served.requests == ["https://ipfs.filebase.io/ipfs/QmMeta/1.json"]
     assert not hasattr(token, "balance")
 
 
@@ -354,7 +354,7 @@ async def test_dead_metadata_leaves_the_on_chain_fields_intact():
     )
 
     assert token.owner == OWNER
-    assert token.metadata_uri == "https://ipfs.io/ipfs/QmMeta/1.json"
+    assert token.metadata_uri == "https://ipfs.filebase.io/ipfs/QmMeta/1.json"
     assert token.metadata is None
     assert token.metadata_error == "HTTP 504"
     assert token.name is None
