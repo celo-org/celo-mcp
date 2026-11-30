@@ -77,7 +77,7 @@ Celo runs a public instance of this server over Streamable HTTP:
 https://mcp.celo.org/mcp
 ```
 
-It exposes the 23 read-only tools against Celo mainnet, with no authentication
+It exposes the 25 read-only tools against Celo mainnet, with no authentication
 and no faucet. Connect from any remote-capable MCP client, for example:
 
 ```bash
@@ -125,6 +125,7 @@ Configuration (environment variables):
 | `CELO_MCP_RPC_URL` | Celo RPC endpoint | Forno for the selected network |
 | `CELO_MCP_USE_TESTNET` | Use Celo Sepolia (chain ID 11142220) instead of mainnet | `false` |
 | `CELO_MCP_FAUCET_API_KEY` | Enables the faucet tools. Create one at [faucet.celo.org/keys](https://faucet.celo.org/keys) — see [Faucet access](#faucet-access) | unset (faucet tools disabled) |
+| `CELO_MCP_IPFS_GATEWAY` | HTTP gateway for `ipfs://` NFT metadata and images (public gateways rate-limit) | `https://ipfs.io/ipfs/` |
 
 `GET /health` returns `200` for hosting health checks. See
 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for container/hosting instructions.
@@ -147,7 +148,7 @@ The list below is what the server registers; `tests/test_readme_tools.py` fails
 if the two drift apart. Every tool except `request_faucet_funds` only reads from
 the chain: nothing here signs or sends a transaction. The two faucet tools are
 only listed when `CELO_MCP_FAUCET_API_KEY` is set, so a server without a key
-exposes 23 read-only tools.
+exposes 25 read-only tools.
 
 #### Blockchain Data Operations
 
@@ -196,68 +197,79 @@ exposes 23 read-only tools.
    - Get balances of the major stable tokens and CELO for an address in one multicall
    - Parameters: `address`
 
-10. **get_mento_quote**
+#### NFT Operations
+
+10. **get_nft_info**
+
+    - Get an NFT's standard (ERC-721 or ERC-1155, detected via ERC-165), owner, metadata URI and the metadata behind it when it can be fetched (`metadata_error` says why when it cannot). Metadata fetches are capped at 1 MiB, 10 s and 3 redirects, and never go to private or loopback addresses
+    - Parameters: `contract_address`, `token_id`
+
+11. **get_nft_balance**
+    - Get how many tokens of an NFT contract an address holds (ERC-721: tokens of the collection; ERC-1155: balance of one token ID)
+    - Parameters: `contract_address`, `address`, `token_id` (required for ERC-1155, ignored for ERC-721)
+
+12. **get_mento_quote**
     - Quote a swap on Mento from on-chain state: how much `to_token` you get for `amount` of `from_token`, via the Broker's `getAmountOut`. No external price API
     - Only pairs a single Mento exchange lists are quoted; otherwise `available` is false and `reason` says why (`no direct Mento pair`, or no Broker on Celo Sepolia)
     - Parameters: `from_token` (symbol or address), `to_token` (symbol or address), `amount` (whole tokens, e.g. `100`)
 
 #### Smart Contract Operations
 
-11. **call_contract_function**
+13. **call_contract_function**
 
     - Call a contract function with `eth_call` and return the decoded result. Read-only, including for functions that would change state
     - Integers above 2^53 come back as decimal strings and bytes as 0x-prefixed hex, so JavaScript clients do not round token amounts
     - Parameters: `contract_address`, `function_name`, `abi` (JSON array or JSON string), `function_args` (optional), `from_address` (optional)
 
-12. **estimate_contract_gas**
+14. **estimate_contract_gas**
     - Estimate gas for a contract function call and its cost at the current gas price
     - Parameters: `contract_address`, `function_name`, `abi`, `from_address`, `function_args` (optional), `value` (optional, in wei)
 
 #### Transaction Operations
 
-13. **estimate_transaction**
+15. **estimate_transaction**
 
     - Estimate gas and cost for a transaction
     - Parameters: `to`, `from_address`, `value` (optional, in wei), `data` (optional)
 
-14. **get_gas_fee_data**
+16. **get_gas_fee_data**
     - Get current gas fee data including EIP-1559 fees
     - No parameters required
 
 #### Governance Operations
 
-15. **get_governance_proposals**
+17. **get_governance_proposals**
 
     - Get Celo governance proposals with pagination support
     - Parameters: `include_inactive` (optional), `include_metadata` (optional), `page` (optional), `page_size` (optional), `offset` (optional), `limit` (optional)
 
-16. **get_proposal_details**
+18. **get_proposal_details**
     - Get detailed information about a specific governance proposal including content and voting history
     - Parameters: `proposal_id`
 
 #### Staking Operations
 
-17. **get_staking_balances**
+19. **get_staking_balances**
 
     - Get staking balances for an address, including active and pending stakes broken down by validator group
     - Parameters: `address`
 
-18. **get_activatable_stakes**
+20. **get_activatable_stakes**
 
     - Get information about pending stakes that can be activated for earning rewards
     - Parameters: `address`
 
-19. **get_validator_groups**
+21. **get_validator_groups**
 
     - Get information about all validator groups, including their members, votes, capacity, and performance metrics
     - Parameters: `page` (optional), `page_size` (optional), `offset` (optional), `limit` (optional)
 
-20. **get_validator_group_details**
+22. **get_validator_group_details**
 
     - Get detailed information about a specific validator group including its members and performance data
     - Parameters: `group_address`
 
-21. **get_total_staking_info**
+23. **get_total_staking_info**
     - Get network-wide staking information including total votes and participation metrics
     - No parameters required
 
@@ -265,14 +277,14 @@ exposes 23 read-only tools.
 
 Read-only views over the [ERC-8004](https://docs.celo.org/build-on-celo/build-with-ai/build-with-ai/erc-8004) Identity and Reputation Registries. The addresses follow the selected network, so testnet mode reads the Celo Sepolia registries.
 
-22. **get_agent_identity**
+24. **get_agent_identity**
 
     - Resolve an agent by id: the owner of its ERC-721 token, its agent wallet, its registration URI, and the registration JSON behind that URI when it is `https://` on a public host or `ipfs://`. Fetches have a 10 s deadline and a 256 KiB cap and do not follow redirects; anything else (other schemes, `data:` URIs, redirects, private or local hosts, oversize or non-JSON files) leaves `registration` null and explains why in `registration_error`
     - `ipfs://` URIs are fetched through the gateway in `CELO_MCP_IPFS_GATEWAY` (a URL prefix the CID is appended to; default `https://ipfs.filebase.io/ipfs/`). Whether they resolve depends on that gateway: `ipfs.io` and `dweb.link` rate-limit fresh IPs with 429, so point the setting at your own node or a pinning service's gateway for anything load-bearing
     - An unregistered id is an error ("Agent not found"), not a traceback
     - Parameters: `agent_id`
 
-23. **get_agent_reputation**
+25. **get_agent_reputation**
     - Summarise the feedback clients left for an agent: the client addresses, the feedback count, the aggregate value with its decimals (also pre-scaled in `summary_value_formatted`), and every non-revoked feedback entry. An agent with no clients returns an empty summary
     - Parameters: `agent_id`, `tag1` (optional), `tag2` (optional)
 
@@ -281,13 +293,13 @@ Read-only views over the [ERC-8004](https://docs.celo.org/build-on-celo/build-wi
 Both faucet tools are testnet-only and require `CELO_MCP_FAUCET_API_KEY` (see
 [Faucet access](#faucet-access) below).
 
-24. **request_faucet_funds**
+26. **request_faucet_funds**
 
     - Request testnet CELO for an address. Returns the payout transaction hash if it lands while the request is open, otherwise a `request_key` to poll with
     - Sends **3 CELO** per request, and **CELO only** — no USDm or other stablecoins
     - Parameters: `beneficiary`, `network` (optional, only celo-sepolia), `wait` (optional, default true)
 
-25. **get_faucet_request_status**
+27. **get_faucet_request_status**
     - Check whether a queued faucet request has paid out
     - Parameters: `request_key`, `network` (optional, only celo-sepolia)
 

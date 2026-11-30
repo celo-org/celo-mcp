@@ -38,15 +38,16 @@ class Settings(BaseSettings):
         ),
     )
 
-    # ERC-8004 registration files
+    # IPFS gateway for ipfs:// NFT metadata and ERC-8004 registration files
     ipfs_gateway: str = Field(
         default="https://ipfs.filebase.io/ipfs/",
         description=(
-            "HTTP gateway used to fetch ipfs:// agent registration URIs, as a "
-            "URL prefix the CID is appended to. The default is a public gateway "
-            "that served without rate limiting when chosen; ipfs.io and "
-            "dweb.link answer 429 to fresh IPs. Point this at your own node or "
-            "a pinning service's gateway for anything load-bearing."
+            "HTTP gateway used to fetch ipfs:// NFT metadata and agent "
+            "registration URIs, as a URL prefix the CID is appended to. The "
+            "default is a public gateway that served without rate limiting "
+            "when chosen; ipfs.io and dweb.link answer 429 to fresh IPs. Point "
+            "this at your own node or a pinning service's gateway for anything "
+            "load-bearing."
         ),
     )
 
