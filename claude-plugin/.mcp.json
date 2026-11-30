@@ -2,7 +2,7 @@
   "mcpServers": {
     "celo": {
       "command": "uvx",
-      "args": ["celo-mcp==0.5.1"]
+      "args": ["celo-mcp==0.6.0"]
     }
   }
 }
