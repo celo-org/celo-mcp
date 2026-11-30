@@ -228,14 +228,10 @@ def _is_public_ip(text: str) -> bool:
         return False
     if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
         ip = ip.ipv4_mapped
-    return not (
-        ip.is_private
-        or ip.is_loopback
-        or ip.is_link_local
-        or ip.is_multicast
-        or ip.is_reserved
-        or ip.is_unspecified
-    )
+    # is_global is the IANA special-purpose registry in one flag: it also
+    # covers ranges the individual flags miss, such as 100.64.0.0/10 (RFC
+    # 6598 shared address space, used by Cloud Run VPC connectors).
+    return ip.is_global
 
 
 async def _default_resolver(host: str) -> list[str]:
@@ -350,6 +346,11 @@ class NFTService:
         public addresses only: a URI from an arbitrary contract must not be
         able to point the server at itself, its network or a metadata
         service on the host.
+
+        The host is resolved here and again by httpx when it connects, so a
+        DNS answer that changes between the two (rebinding) is not caught.
+        Pinning the connection to the checked address is tracked in #75,
+        which consolidates the outbound-fetch guards into one helper.
         """
         parts = urlsplit(url)
         if parts.scheme not in ("http", "https"):
@@ -395,7 +396,12 @@ class NFTService:
                         continue
                     response.raise_for_status()
                     declared = response.headers.get("content-length")
-                    if declared and int(declared) > MAX_METADATA_BYTES:
+                    if declared and not (
+                        declared.strip().isdigit()
+                        and int(declared) <= MAX_METADATA_BYTES
+                    ):
+                        # A header that is not a number is as untrustworthy
+                        # as one that is too large.
                         raise MetadataFetchError(
                             f"metadata document is larger than "
                             f"{MAX_METADATA_BYTES} bytes"

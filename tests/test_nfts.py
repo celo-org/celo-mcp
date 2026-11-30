@@ -445,12 +445,36 @@ async def test_a_declared_oversized_body_is_refused_before_reading():
     assert "larger than" in token.metadata_error
 
 
+async def test_a_non_numeric_content_length_is_treated_as_oversized():
+    def handler(request):
+        return httpx.Response(
+            200,
+            headers={"content-length": "lots"},
+            stream=httpx.ByteStream(b"{}"),
+        )
+
+    token = await _service(ERC721_TABLE, handler).get_nft_info(CONTRACT, 1)
+
+    assert token.metadata is None
+    assert "larger than" in token.metadata_error
+
+
+def test_public_addresses_still_pass_the_global_check():
+    assert nft_module._is_public_ip(PUBLIC_IP)
+    assert nft_module._is_public_ip("2606:4700::1111")
+    assert not nft_module._is_public_ip("100.64.0.1")
+    assert not nft_module._is_public_ip("::ffff:10.0.0.1")
+    assert not nft_module._is_public_ip("not-an-ip")
+
+
 @pytest.mark.parametrize(
     "uri",
     [
         "http://10.0.0.5/meta.json",
         "http://127.0.0.1:8545/",
         "http://169.254.169.254/latest/meta-data/",
+        "http://100.64.0.1/x",
+        "http://0.0.0.0/x",
         "http://[::1]/meta.json",
         "http://[::ffff:192.168.1.1]/meta.json",
         "http://localhost/meta.json",
