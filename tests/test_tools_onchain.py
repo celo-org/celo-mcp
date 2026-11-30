@@ -77,6 +77,11 @@ async def test_every_read_tool_returns_a_valid_result():
             "get_token_balance": {"token_address": USDM, "address": GOVERNANCE},
             "get_celo_balances": {"address": GOVERNANCE},
             "get_stable_token_balance": {"address": GOVERNANCE},
+            "get_mento_quote": {
+                "from_token": "USDm",
+                "to_token": "CELO",
+                "amount": 100,
+            },
             "get_gas_fee_data": {},
             "call_contract_function": {
                 "contract_address": USDM,
@@ -132,3 +137,39 @@ async def test_stable_token_balance_agrees_with_a_direct_balance_of():
     by_symbol = {b["token_symbol"]: b for b in stable.structured_content["balances"]}
     assert by_symbol["USDm"]["balance"] == direct.structured_content["balance"]
     assert stable.structured_content["summary"]["network"] == "mainnet"
+
+
+async def test_mento_quote_reads_the_live_broker():
+    # The Broker's exchange list is governance-controlled. Today it has no
+    # USDm/CELO exchange (CELO left the Mento pools), so the issue's headline
+    # pair is a well-formed "no direct pair" answer; if a CELO pool returns,
+    # the quote must land in a sane price band instead.
+    async with Client(server.server) as client:
+        usdm_celo = await client.call_tool(
+            "get_mento_quote",
+            {"from_token": "USDm", "to_token": "CELO", "amount": "100"},
+        )
+        usdm_brlm = await client.call_tool(
+            "get_mento_quote",
+            {"from_token": "USDm", "to_token": "BRLm", "amount": "100"},
+        )
+
+    celo = usdm_celo.structured_content
+    assert celo["network"] == "mainnet"
+    assert celo["broker"] == "0x777A8255cA72412f0d706dc03C9D1987306B4CaD"
+    assert celo["amount_in"] == str(100 * 10**18)
+    if celo["available"]:
+        celo_per_usd = float(celo["rate"])
+        assert 0.01 < 1 / celo_per_usd < 100, celo  # 0.01 to 100 USD per CELO
+        assert celo["exchange_id"].startswith("0x") and len(celo["exchange_id"]) == 66
+    else:
+        assert celo["reason"] == "no direct Mento pair", celo
+
+    # USDm/BRLm is a live single-exchange pair: a positive quote with the
+    # implied rate inside a plausible USD/BRL band.
+    brl = usdm_brlm.structured_content
+    assert brl["available"] is True, brl
+    assert int(brl["amount_out"]) > 0
+    assert 1 < float(brl["rate"]) < 20, brl["rate"]
+    assert brl["exchange_provider"].startswith("0x")
+    assert brl["exchange_id"].startswith("0x") and len(brl["exchange_id"]) == 66
