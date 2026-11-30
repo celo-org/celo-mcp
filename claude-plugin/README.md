@@ -4,7 +4,7 @@ This plugin connects Claude to the Celo network through the [Celo MCP Server](ht
 
 ## Requirements
 
-[uv](https://docs.astral.sh/uv/), which provides `uvx`. The plugin runs `uvx celo-mcp==0.5.1`, which downloads the `celo-mcp` package from PyPI and starts the server on your machine over stdio.
+[uv](https://docs.astral.sh/uv/), which provides `uvx`. The plugin runs `uvx celo-mcp==0.6.0`, which downloads the `celo-mcp` package from PyPI and starts the server on your machine over stdio.
 
 ## What it connects to
 

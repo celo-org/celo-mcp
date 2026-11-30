@@ -1,6 +1,6 @@
 [project]
 name = "celo_mcp"
-version = "0.5.1"
+version = "0.6.0"
 description = "A Model Context Protocol (MCP) server for Celo blockchain data access and functionality"
 readme = "README.md"
 authors = [

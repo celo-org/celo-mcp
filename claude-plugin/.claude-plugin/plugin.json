@@ -1,8 +1,8 @@
 {
   "name": "celo-mcp",
   "displayName": "Celo MCP Server",
-  "version": "0.5.1",
-  "description": "Gives Claude read access to the Celo network: stablecoin and token balances, accounts, blocks and transactions, gas fees, read-only contract calls, governance proposals and staking.",
+  "version": "0.6.0",
+  "description": "Gives Claude read access to the Celo network: stablecoin and token balances, accounts, blocks and transactions, NFTs, gas fees, read-only contract calls, Mento quotes, governance, staking, ERC-8004 agent identity and x402 discovery.",
   "author": {
     "name": "Celo",
     "url": "https://celo.org"
