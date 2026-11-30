@@ -77,7 +77,7 @@ Celo runs a public instance of this server over Streamable HTTP:
 https://mcp.celo.org/mcp
 ```
 
-It exposes the 20 read-only tools against Celo mainnet, with no authentication
+It exposes the 21 read-only tools against Celo mainnet, with no authentication
 and no faucet. Connect from any remote-capable MCP client, for example:
 
 ```bash
@@ -147,7 +147,7 @@ The list below is what the server registers; `tests/test_readme_tools.py` fails
 if the two drift apart. Every tool except `request_faucet_funds` only reads from
 the chain: nothing here signs or sends a transaction. The two faucet tools are
 only listed when `CELO_MCP_FAUCET_API_KEY` is set, so a server without a key
-exposes 20 read-only tools.
+exposes 21 read-only tools.
 
 #### Blockchain Data Operations
 
@@ -196,63 +196,68 @@ exposes 20 read-only tools.
    - Get balances of the major stable tokens and CELO for an address in one multicall
    - Parameters: `address`
 
+10. **get_mento_quote**
+    - Quote a swap on Mento from on-chain state: how much `to_token` you get for `amount` of `from_token`, via the Broker's `getAmountOut`. No external price API
+    - Only pairs a single Mento exchange lists are quoted; otherwise `available` is false and `reason` says why (`no direct Mento pair`, or no Broker on Celo Sepolia)
+    - Parameters: `from_token` (symbol or address), `to_token` (symbol or address), `amount` (whole tokens, e.g. `100`)
+
 #### Smart Contract Operations
 
-10. **call_contract_function**
+11. **call_contract_function**
 
     - Call a contract function with `eth_call` and return the decoded result. Read-only, including for functions that would change state
     - Integers above 2^53 come back as decimal strings and bytes as 0x-prefixed hex, so JavaScript clients do not round token amounts
     - Parameters: `contract_address`, `function_name`, `abi` (JSON array or JSON string), `function_args` (optional), `from_address` (optional)
 
-11. **estimate_contract_gas**
+12. **estimate_contract_gas**
     - Estimate gas for a contract function call and its cost at the current gas price
     - Parameters: `contract_address`, `function_name`, `abi`, `from_address`, `function_args` (optional), `value` (optional, in wei)
 
 #### Transaction Operations
 
-12. **estimate_transaction**
+13. **estimate_transaction**
 
     - Estimate gas and cost for a transaction
     - Parameters: `to`, `from_address`, `value` (optional, in wei), `data` (optional)
 
-13. **get_gas_fee_data**
+14. **get_gas_fee_data**
     - Get current gas fee data including EIP-1559 fees
     - No parameters required
 
 #### Governance Operations
 
-14. **get_governance_proposals**
+15. **get_governance_proposals**
 
     - Get Celo governance proposals with pagination support
     - Parameters: `include_inactive` (optional), `include_metadata` (optional), `page` (optional), `page_size` (optional), `offset` (optional), `limit` (optional)
 
-15. **get_proposal_details**
+16. **get_proposal_details**
     - Get detailed information about a specific governance proposal including content and voting history
     - Parameters: `proposal_id`
 
 #### Staking Operations
 
-16. **get_staking_balances**
+17. **get_staking_balances**
 
     - Get staking balances for an address, including active and pending stakes broken down by validator group
     - Parameters: `address`
 
-17. **get_activatable_stakes**
+18. **get_activatable_stakes**
 
     - Get information about pending stakes that can be activated for earning rewards
     - Parameters: `address`
 
-18. **get_validator_groups**
+19. **get_validator_groups**
 
     - Get information about all validator groups, including their members, votes, capacity, and performance metrics
     - Parameters: `page` (optional), `page_size` (optional), `offset` (optional), `limit` (optional)
 
-19. **get_validator_group_details**
+20. **get_validator_group_details**
 
     - Get detailed information about a specific validator group including its members and performance data
     - Parameters: `group_address`
 
-20. **get_total_staking_info**
+21. **get_total_staking_info**
     - Get network-wide staking information including total votes and participation metrics
     - No parameters required
 
@@ -261,13 +266,13 @@ exposes 20 read-only tools.
 Both faucet tools are testnet-only and require `CELO_MCP_FAUCET_API_KEY` (see
 [Faucet access](#faucet-access) below).
 
-21. **request_faucet_funds**
+22. **request_faucet_funds**
 
     - Request testnet CELO for an address. Returns the payout transaction hash if it lands while the request is open, otherwise a `request_key` to poll with
     - Sends **3 CELO** per request, and **CELO only** — no USDm or other stablecoins
     - Parameters: `beneficiary`, `network` (optional, only celo-sepolia), `wait` (optional, default true)
 
-22. **get_faucet_request_status**
+23. **get_faucet_request_status**
     - Check whether a queued faucet request has paid out
     - Parameters: `request_key`, `network` (optional, only celo-sepolia)
 

@@ -28,6 +28,7 @@ from .faucet import SUPPORTED_NETWORKS, FaucetService
 from .faucet.models import FaucetRequestResult, FaucetStatusResult
 from .governance import GovernanceService
 from .governance.models import GovernanceProposalsResponse, ProposalDetailsResponse
+from .mento import MentoQuote, MentoService
 from .nfts import NFTService
 from .staking import StakingService
 from .staking.models import (
@@ -64,6 +65,7 @@ contract_service: ContractService = None
 transaction_service: TransactionService = None
 governance_service: GovernanceService = None
 staking_service: StakingService = None
+mento_service: MentoService = None
 faucet_service: FaucetService = None
 
 
@@ -254,6 +256,40 @@ def _tool_definitions() -> list[Tool]:
                     }
                 },
                 "required": ["address"],
+            },
+        ),
+        Tool(
+            name="get_mento_quote",
+            description=(
+                "Quote a swap on Mento from on-chain state: how much of to_token "
+                "you would get for amount of from_token, read from the Mento "
+                "Broker's getAmountOut. Read-only, no external price API. "
+                "Accepts token symbols (USDm and the other Mento stablecoins, "
+                "CELO) or 0x addresses; amount is a human-readable number such as "
+                "'100' or '2.5'. Only pairs a single Mento exchange lists are "
+                "quoted; otherwise available is false and reason explains why "
+                "(no direct pair, or no Broker on the network)."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "from_token": {
+                        "type": "string",
+                        "description": "Token to sell: a symbol or 0x address.",
+                    },
+                    "to_token": {
+                        "type": "string",
+                        "description": "Token to buy: a symbol or 0x address.",
+                    },
+                    "amount": {
+                        "type": ["string", "number"],
+                        "description": (
+                            "Amount of from_token to sell, in whole tokens "
+                            "(e.g. '100' for 100 USDm), not the smallest unit."
+                        ),
+                    },
+                },
+                "required": ["from_token", "to_token", "amount"],
             },
         ),
         Tool(
@@ -638,6 +674,7 @@ OUTPUT_MODELS: dict[str, type[BaseModel]] = {
     "get_token_info": TokenInfo,
     "get_token_balance": TokenBalance,
     "get_stable_token_balance": StableTokenBalances,
+    "get_mento_quote": MentoQuote,
     "get_gas_fee_data": GasFeeData,
     "call_contract_function": ContractCallResult,
     "estimate_contract_gas": GasEstimate,
@@ -672,6 +709,7 @@ TOOL_TITLES: dict[str, str] = {
     "get_token_balance": "Token balance",
     "get_celo_balances": "CELO and stablecoin balances",
     "get_stable_token_balance": "Stablecoin balances",
+    "get_mento_quote": "Mento swap quote",
     "get_gas_fee_data": "Gas fees",
     "call_contract_function": "Call contract function (read-only)",
     "estimate_contract_gas": "Estimate contract gas",
@@ -787,6 +825,9 @@ TOOL_HANDLERS: dict[str, Callable[[dict[str, Any]], Awaitable[Any]]] = {
     "get_celo_balances": _get_celo_balances,
     "get_stable_token_balance": lambda a: token_service.get_stable_token_balance(
         a["address"]
+    ),
+    "get_mento_quote": lambda a: mento_service.get_quote(
+        a["from_token"], a["to_token"], a["amount"]
     ),
     "get_gas_fee_data": lambda a: transaction_service.get_gas_fee_data(),
     # Contracts and transactions (read-only: eth_call and gas estimation)
@@ -934,6 +975,7 @@ def init_services() -> None:
     """Instantiate the module-global services. Shared by every transport."""
     global blockchain_service, token_service, nft_service, contract_service
     global transaction_service, governance_service, staking_service, faucet_service
+    global mento_service
 
     # Setup logging
     setup_logging()
@@ -949,6 +991,7 @@ def init_services() -> None:
     transaction_service = TransactionService(client)
     governance_service = GovernanceService(client)
     staking_service = StakingService(client)
+    mento_service = MentoService(client)
 
     # The faucet is reached over plain HTTP and never touches an RPC endpoint,
     # so it takes no client.
@@ -956,7 +999,7 @@ def init_services() -> None:
 
     logger.info(
         "Initialized services: Blockchain Data, Tokens, NFTs, Contracts, "
-        "Transactions, Governance, Staking, Faucet"
+        "Transactions, Governance, Staking, Mento, Faucet"
     )
 
 
