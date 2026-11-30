@@ -7,7 +7,7 @@ host (Fly.io, Railway, Render, a VM) works the same way.
 ## The official instance
 
 `https://mcp.celo.org/mcp` is a Cloud Run service in the project `celo-mcp-516015`
-(region `europe-west1`), built from the `v0.5.0` tag with the Dockerfile in this repo.
+(region `europe-west1`), built from the `v0.5.1` tag with the Dockerfile in this repo.
 Production settings:
 
 | Setting | Value | Why |
