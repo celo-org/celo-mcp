@@ -9,7 +9,7 @@ it changes only by governance and would otherwise be re-walked for every quote.
 import asyncio
 import logging
 import time
-from decimal import Context, Decimal, InvalidOperation
+from decimal import Context, Decimal, localcontext
 
 from web3 import Web3
 from web3.exceptions import ContractLogicError
@@ -31,6 +31,11 @@ EXCHANGES_CACHE_SECONDS = 300.0
 
 # Significant digits of the implied rate; enough for any 18-decimal token.
 RATE_CONTEXT = Context(prec=18)
+
+# Amount arithmetic must hold every digit of a uint256 (78) plus decimals;
+# the default Decimal precision of 28 would round silently.
+AMOUNT_CONTEXT = Context(prec=100)
+MAX_UINT256 = 2**256 - 1
 
 REGISTRY_ABI = [
     {
@@ -117,30 +122,43 @@ def _is_zero_address(address: str) -> bool:
 
 
 def _format_units(raw: int, decimals: int) -> str:
-    """Render a raw integer amount as a plain decimal string, no exponent."""
-    value = Decimal(raw).scaleb(-decimals).normalize()
-    return format(value, "f")
+    """Render a raw integer amount as a plain decimal string, no exponent.
+
+    A uint256 has up to 78 digits, more than the default Decimal context's
+    28, so the arithmetic runs in a wider context to keep every digit.
+    """
+    with localcontext(AMOUNT_CONTEXT):
+        value = Decimal(raw).scaleb(-decimals).normalize()
+        return format(value, "f")
 
 
 def parse_amount(amount: str | int | float, decimals: int) -> int:
     """Turn a human-readable amount into the token's smallest unit.
 
-    Rejects non-numbers, zero and negatives, and amounts with more decimal
-    places than the token carries, instead of silently rounding.
+    Rejects non-numbers, zero and negatives, amounts with more decimal
+    places than the token carries (instead of silently rounding), and
+    anything that does not fit a uint256.
     """
+    if not isinstance(amount, str | int | float) or isinstance(amount, bool):
+        raise ValueError(f"Amount must be a number or numeric string, got {amount!r}")
     try:
-        value = Decimal(str(amount).strip())
-    except InvalidOperation:
+        with localcontext(AMOUNT_CONTEXT):
+            value = Decimal(str(amount).strip())
+            if not value.is_finite() or value <= 0:
+                raise ValueError(f"Amount must be a positive number, got {amount!r}")
+            raw = value.scaleb(decimals)
+            if raw != raw.to_integral_value():
+                raise ValueError(
+                    f"Amount {amount!r} has more than {decimals} decimal places, "
+                    "which this token cannot represent"
+                )
+            raw_int = int(raw)
+    except ArithmeticError:
+        # InvalidOperation (not a number) or Overflow (absurd exponent).
         raise ValueError(f"Invalid amount: {amount!r}") from None
-    if not value.is_finite() or value <= 0:
-        raise ValueError(f"Amount must be a positive number, got {amount!r}")
-    raw = value.scaleb(decimals)
-    if raw != raw.to_integral_value():
-        raise ValueError(
-            f"Amount {amount!r} has more than {decimals} decimal places, "
-            "which this token cannot represent"
-        )
-    return int(raw)
+    if raw_int > MAX_UINT256:
+        raise ValueError(f"Amount {amount!r} does not fit in a uint256")
+    return raw_int
 
 
 class MentoService:
@@ -212,6 +230,10 @@ class MentoService:
         return symbols
 
     def _resolve_token(self, token: str) -> ResolvedToken:
+        if not isinstance(token, str):
+            raise ValueError(
+                f"Token must be a symbol or 0x address string, got {token!r}"
+            )
         token = token.strip()
         symbol = decimals = None
         if validate_address(token):
@@ -235,14 +257,16 @@ class MentoService:
                 break
         return ResolvedToken(address, symbol, decimals)
 
-    async def _fill_metadata(self, token: ResolvedToken) -> None:
-        """Read symbol/decimals on chain when the token maps do not have them."""
-        if token.decimals is not None and token.symbol is not None:
-            return
-        erc20 = self._contract(token.address, ERC20_ABI)
+    async def _fill_decimals(self, token: ResolvedToken) -> None:
+        """Read decimals() on chain when the token maps do not have it."""
         if token.decimals is None:
+            erc20 = self._contract(token.address, ERC20_ABI)
             token.decimals = int(await self._call(erc20.functions.decimals()))
+
+    async def _fill_symbol(self, token: ResolvedToken) -> None:
+        """Read symbol() on chain when the token maps do not have it."""
         if token.symbol is None:
+            erc20 = self._contract(token.address, ERC20_ABI)
             try:
                 token.symbol = await self._call(erc20.functions.symbol())
             except Exception as e:  # symbol() is optional in ERC-20
@@ -263,9 +287,13 @@ class MentoService:
         if token_in.address.lower() == token_out.address.lower():
             raise ValueError("from_token and to_token are the same token")
 
-        await self._fill_metadata(token_in)
-        await self._fill_metadata(token_out)
+        # Decimals first, then the amount check, then symbols: a bad amount
+        # fails before any optional RPC read.
+        await self._fill_decimals(token_in)
         amount_in = parse_amount(amount, token_in.decimals)
+        await self._fill_decimals(token_out)
+        await self._fill_symbol(token_in)
+        await self._fill_symbol(token_out)
 
         network = getattr(self.client, "network", self._network_key())
         base = dict(

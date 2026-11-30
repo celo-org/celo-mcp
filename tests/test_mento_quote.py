@@ -40,6 +40,7 @@ ONE = 10**18
 # 1 USDm buys 4 CELO; 1 USDT (6 decimals) buys 4 CELO; 1 UNLISTED buys 2 USDm.
 RATES = {
     (USDM_CELO_ID, USDM.lower()): lambda amount: amount * 4,
+    (USDM_CELO_ID, CELO.lower()): lambda amount: amount // 4,
     (USDT_CELO_ID, USDT.lower()): lambda amount: amount * 4 * 10**12,
     (UNLISTED_USDM_ID, UNLISTED.lower()): lambda amount: amount * 2 * 10**10,
 }
@@ -124,10 +125,31 @@ def test_parse_amount_scales_to_token_decimals():
     assert parse_amount(" 0.000001 ", 6) == 1
 
 
-@pytest.mark.parametrize("bad", ["abc", "", "0", "-1", "nan", "1.0000001"])
+@pytest.mark.parametrize("bad", ["abc", "", "0", "-1", "nan", "1.0000001", None, True])
 def test_parse_amount_rejects_non_positive_and_too_precise(bad):
     with pytest.raises(ValueError):
         parse_amount(bad, 6)
+
+
+def test_parse_amount_keeps_every_digit_past_the_default_decimal_precision():
+    # 29 significant digits: the default Decimal context (28) would round the
+    # trailing 9 away and accept the amount as a different number.
+    with pytest.raises(ValueError, match="more than 18 decimal places"):
+        parse_amount("1234567890.1234567890123456789", 18)
+    assert (
+        parse_amount("1234567890.123456789012345678", 18)
+        == 1234567890123456789012345678
+    )
+
+
+@pytest.mark.parametrize("huge", ["1e60", "1e999999", str(2**256)])
+def test_parse_amount_rejects_amounts_that_do_not_fit_uint256(huge):
+    with pytest.raises(ValueError, match="uint256|Invalid amount"):
+        parse_amount(huge, 18)
+
+
+def test_parse_amount_accepts_the_largest_uint256():
+    assert parse_amount(str(2**256 - 1), 0) == 2**256 - 1
 
 
 def test_format_units_is_plain_decimal():
@@ -135,6 +157,11 @@ def test_format_units_is_plain_decimal():
     assert _format_units(555_642_063_073_901_063_165, 18) == "555.642063073901063165"
     assert _format_units(2_500_000, 6) == "2.5"
     assert _format_units(0, 18) == "0"
+
+
+def test_format_units_keeps_every_digit_of_a_large_amount():
+    assert _format_units(10**28 + 1, 18) == "10000000000.000000000000000001"
+    assert _format_units(2**256 - 1, 0) == str(2**256 - 1)
 
 
 # -- quotes ----------------------------------------------------------------
@@ -156,6 +183,18 @@ async def test_direct_pair_is_quoted_with_rate_and_exchange_id():
     assert quote.broker == BROKER
     assert quote.exchange_provider == PROVIDER
     assert quote.exchange_id == "0x" + USDM_CELO_ID.hex()
+
+
+async def test_pair_matches_regardless_of_asset_order():
+    # The exchange lists [USDm, CELO]; selling CELO means token_in is the
+    # second asset. Matching must not depend on the listing order.
+    chain = _FakeChain()
+    quote = await _service(chain).get_quote("CELO", "USDm", "8")
+
+    assert quote.available is True
+    assert quote.exchange_id == "0x" + USDM_CELO_ID.hex()
+    assert quote.amount_out_formatted == "2"
+    assert quote.rate == "0.25"
 
 
 async def test_symbols_are_case_insensitive_and_addresses_accepted():
@@ -269,11 +308,24 @@ async def test_exchange_listing_is_cached_until_the_broker_changes(monkeypatch):
         ("USDm", "USDm", "1", "same token"),
         ("USDm", "CELO", "0", "positive"),
         ("USDm", "CELO", "1e-30", "decimal places"),
+        ("USDm", "CELO", "1e999999", "Invalid amount"),
+        (123, "CELO", "1", "Token must be a symbol or 0x address string"),
+        ("USDm", None, "1", "Token must be a symbol or 0x address string"),
     ],
 )
 async def test_bad_inputs_raise_value_error(from_token, to_token, amount, message):
     with pytest.raises(ValueError, match=message):
         await _service(_FakeChain()).get_quote(from_token, to_token, amount)
+
+
+async def test_bad_amount_fails_before_any_optional_read():
+    # Decimals are needed to judge the amount; symbol() is not, and the
+    # Registry and Broker are not touched at all.
+    chain = _FakeChain()
+    with pytest.raises(ValueError, match="decimal places"):
+        await _service(chain).get_quote(UNLISTED, "USDm", "1.000000001")
+
+    assert chain.calls == [(UNLISTED.lower(), "decimals")]
 
 
 # -- through the MCP server --------------------------------------------------
