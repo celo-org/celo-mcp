@@ -15,6 +15,7 @@ import os
 
 import pytest
 from mcp import Client
+from web3 import Web3
 
 from celo_mcp import server
 
@@ -25,6 +26,12 @@ pytestmark = pytest.mark.skipif(
 
 USDM = "0x765DE816845861e75A25fCA122bb6898B8B1282a"
 GOVERNANCE = "0xD533Ca259b330c7A88f74E000a3FaEa2d63B7972"
+# CeloPunks, an ERC-721 with 10,000 tokens and IPFS metadata.
+CELOPUNKS = "0x9f46B8290A6D41B28dA037aDE0C3eBe24a5D1160"
+# MiniKlaim badges, an ERC-1155 (supportsInterface(0xd9b67a26) is true, the
+# ERC-721 id is false) with an https metadata URI and no name/symbol.
+MINIKLAIM_BADGES = "0x79c5d6365f447d1f707ea6d4bde5d6a96f181cf7"
+MINIKLAIM_HOLDER = "0xc055e67ea24c14d2b9bc35a200b6fe75d6b29106"
 ERC20_ABI = [
     {
         "name": "balanceOf",
@@ -75,6 +82,8 @@ async def test_every_read_tool_returns_a_valid_result():
             "get_token_balance": {"token_address": USDM, "address": GOVERNANCE},
             "get_celo_balances": {"address": GOVERNANCE},
             "get_stable_token_balance": {"address": GOVERNANCE},
+            "get_nft_info": {"contract_address": CELOPUNKS, "token_id": "1"},
+            "get_nft_balance": {"contract_address": CELOPUNKS, "address": GOVERNANCE},
             "get_gas_fee_data": {},
             "call_contract_function": {
                 "contract_address": USDM,
@@ -128,3 +137,67 @@ async def test_stable_token_balance_agrees_with_a_direct_balance_of():
     by_symbol = {b["token_symbol"]: b for b in stable.structured_content["balances"]}
     assert by_symbol["USDm"]["balance"] == direct.structured_content["balance"]
     assert stable.structured_content["summary"]["network"] == "mainnet"
+
+
+async def test_nft_tools_read_a_mainnet_erc721_and_erc1155():
+    # Strict on everything that comes from the chain; the metadata document
+    # lives on IPFS or a project's web server and may be slow or gone, so it
+    # is only checked when it arrived.
+    async with Client(server.server) as client:
+        punk = (
+            await client.call_tool(
+                "get_nft_info", {"contract_address": CELOPUNKS, "token_id": 1}
+            )
+        ).structured_content
+        punk_balance = (
+            await client.call_tool(
+                "get_nft_balance",
+                {"contract_address": CELOPUNKS, "address": punk["owner"]},
+            )
+        ).structured_content
+        badge = (
+            await client.call_tool(
+                "get_nft_info",
+                {"contract_address": MINIKLAIM_BADGES, "token_id": "1"},
+            )
+        ).structured_content
+        badge_balance = (
+            await client.call_tool(
+                "get_nft_balance",
+                {
+                    "contract_address": MINIKLAIM_BADGES,
+                    "address": MINIKLAIM_HOLDER,
+                    "token_id": 1,
+                },
+            )
+        ).structured_content
+        missing_id = await client.call_tool(
+            "get_nft_balance",
+            {"contract_address": MINIKLAIM_BADGES, "address": MINIKLAIM_HOLDER},
+        )
+
+    assert punk["token_standard"] == "ERC721"
+    assert punk["token_id"] == "1"
+    assert punk["symbol"] == "CPUNK"
+    assert Web3.is_checksum_address(punk["owner"])
+    assert punk["metadata_uri"].startswith("https://ipfs.io/ipfs/")
+    if punk["metadata"] is not None:
+        assert punk["metadata"]["image"]
+        assert punk["name"] == punk["metadata"]["name"]
+
+    assert punk_balance["token_standard"] == "ERC721"
+    assert punk_balance["token_id"] is None
+    assert punk_balance["name"] == "CeloPunks"
+    assert int(punk_balance["balance"]) >= 1
+
+    assert badge["token_standard"] == "ERC1155"
+    assert badge["owner"] is None
+    assert badge["symbol"] is None
+    assert badge["metadata_uri"].startswith("https://")
+
+    assert badge_balance["token_standard"] == "ERC1155"
+    assert badge_balance["token_id"] == "1"
+    assert badge_balance["balance"].isdigit()
+
+    assert missing_id.is_error is True
+    assert "token_id is required" in missing_id.content[0].text

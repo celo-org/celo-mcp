@@ -29,6 +29,7 @@ from .faucet.models import FaucetRequestResult, FaucetStatusResult
 from .governance import GovernanceService
 from .governance.models import GovernanceProposalsResponse, ProposalDetailsResponse
 from .nfts import NFTService
+from .nfts.models import NFTBalance, NFTToken
 from .staking import StakingService
 from .staking.models import (
     ActivatableStakes,
@@ -254,6 +255,64 @@ def _tool_definitions() -> list[Tool]:
                     }
                 },
                 "required": ["address"],
+            },
+        ),
+        # NFT operations
+        Tool(
+            name="get_nft_info",
+            description=(
+                "Get an NFT's on-chain details and metadata: token standard "
+                "(detected via ERC-165), owner (ERC-721), metadata URI and the "
+                "metadata document behind it (name, description, image, "
+                "attributes) when it can be fetched. Supports ERC-721 and "
+                "ERC-1155."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "contract_address": {
+                        "type": "string",
+                        "description": "The NFT contract address.",
+                    },
+                    "token_id": {
+                        "type": ["string", "integer"],
+                        "description": (
+                            "The token ID, as a decimal string, 0x hex string or "
+                            "integer."
+                        ),
+                    },
+                },
+                "required": ["contract_address", "token_id"],
+            },
+        ),
+        Tool(
+            name="get_nft_balance",
+            description=(
+                "Get how many tokens of an NFT contract an address holds. For "
+                "ERC-721 this is the number of tokens of the collection the "
+                "address owns; for ERC-1155 it is the balance of one token ID, "
+                "which is required."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "contract_address": {
+                        "type": "string",
+                        "description": "The NFT contract address.",
+                    },
+                    "address": {
+                        "type": "string",
+                        "description": "The address to check the balance for.",
+                    },
+                    "token_id": {
+                        "type": ["string", "integer"],
+                        "description": (
+                            "The token ID. Required for ERC-1155 contracts, "
+                            "ignored for ERC-721."
+                        ),
+                    },
+                },
+                "required": ["contract_address", "address"],
             },
         ),
         Tool(
@@ -638,6 +697,8 @@ OUTPUT_MODELS: dict[str, type[BaseModel]] = {
     "get_token_info": TokenInfo,
     "get_token_balance": TokenBalance,
     "get_stable_token_balance": StableTokenBalances,
+    "get_nft_info": NFTToken,
+    "get_nft_balance": NFTBalance,
     "get_gas_fee_data": GasFeeData,
     "call_contract_function": ContractCallResult,
     "estimate_contract_gas": GasEstimate,
@@ -672,6 +733,8 @@ TOOL_TITLES: dict[str, str] = {
     "get_token_balance": "Token balance",
     "get_celo_balances": "CELO and stablecoin balances",
     "get_stable_token_balance": "Stablecoin balances",
+    "get_nft_info": "NFT details",
+    "get_nft_balance": "NFT balance",
     "get_gas_fee_data": "Gas fees",
     "call_contract_function": "Call contract function (read-only)",
     "estimate_contract_gas": "Estimate contract gas",
@@ -787,6 +850,13 @@ TOOL_HANDLERS: dict[str, Callable[[dict[str, Any]], Awaitable[Any]]] = {
     "get_celo_balances": _get_celo_balances,
     "get_stable_token_balance": lambda a: token_service.get_stable_token_balance(
         a["address"]
+    ),
+    # NFTs
+    "get_nft_info": lambda a: nft_service.get_nft_info(
+        a["contract_address"], a["token_id"]
+    ),
+    "get_nft_balance": lambda a: nft_service.get_nft_balance(
+        a["contract_address"], a["address"], a.get("token_id")
     ),
     "get_gas_fee_data": lambda a: transaction_service.get_gas_fee_data(),
     # Contracts and transactions (read-only: eth_call and gas estimation)
