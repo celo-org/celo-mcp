@@ -125,6 +125,7 @@ Configuration (environment variables):
 | `CELO_MCP_RPC_URL` | Celo RPC endpoint | Forno for the selected network |
 | `CELO_MCP_USE_TESTNET` | Use Celo Sepolia (chain ID 11142220) instead of mainnet | `false` |
 | `CELO_MCP_FAUCET_API_KEY` | Enables the faucet tools. Create one at [faucet.celo.org/keys](https://faucet.celo.org/keys) — see [Faucet access](#faucet-access) | unset (faucet tools disabled) |
+| `CELO_MCP_IPFS_GATEWAY` | HTTP gateway for `ipfs://` NFT metadata and images (public gateways rate-limit) | `https://ipfs.io/ipfs/` |
 
 `GET /health` returns `200` for hosting health checks. See
 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for container/hosting instructions.
@@ -200,7 +201,7 @@ exposes 22 read-only tools.
 
 10. **get_nft_info**
 
-    - Get an NFT's standard (ERC-721 or ERC-1155, detected via ERC-165), owner, metadata URI and the metadata behind it when it can be fetched
+    - Get an NFT's standard (ERC-721 or ERC-1155, detected via ERC-165), owner, metadata URI and the metadata behind it when it can be fetched (`metadata_error` says why when it cannot). Metadata fetches are capped at 1 MiB, 10 s and 3 redirects, and never go to private or loopback addresses
     - Parameters: `contract_address`, `token_id`
 
 11. **get_nft_balance**

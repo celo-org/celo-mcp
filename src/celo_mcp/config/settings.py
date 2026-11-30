@@ -38,6 +38,16 @@ class Settings(BaseSettings):
         ),
     )
 
+    # NFT metadata
+    ipfs_gateway: str = Field(
+        default="https://ipfs.io/ipfs/",
+        description=(
+            "HTTP gateway used to fetch ipfs:// NFT metadata and images. "
+            "Public gateways rate-limit; point this at your own or a paid one "
+            "for a busy server."
+        ),
+    )
+
     # Logging Configuration
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = Field(
         default="INFO", description="Logging level"

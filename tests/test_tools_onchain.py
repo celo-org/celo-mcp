@@ -32,6 +32,8 @@ CELOPUNKS = "0x9f46B8290A6D41B28dA037aDE0C3eBe24a5D1160"
 # ERC-721 id is false) with an https metadata URI and no name/symbol.
 MINIKLAIM_BADGES = "0x79c5d6365f447d1f707ea6d4bde5d6a96f181cf7"
 MINIKLAIM_HOLDER = "0xc055e67ea24c14d2b9bc35a200b6fe75d6b29106"
+# The burn address: no code, so not a contract of any kind.
+DEAD = "0x000000000000000000000000000000000000dEaD"
 ERC20_ABI = [
     {
         "name": "balanceOf",
@@ -175,6 +177,12 @@ async def test_nft_tools_read_a_mainnet_erc721_and_erc1155():
             "get_nft_balance",
             {"contract_address": MINIKLAIM_BADGES, "address": MINIKLAIM_HOLDER},
         )
+        erc20 = await client.call_tool(
+            "get_nft_balance", {"contract_address": USDM, "address": GOVERNANCE}
+        )
+        no_code = await client.call_tool(
+            "get_nft_info", {"contract_address": DEAD, "token_id": 1}
+        )
 
     assert punk["token_standard"] == "ERC721"
     assert punk["token_id"] == "1"
@@ -201,3 +209,9 @@ async def test_nft_tools_read_a_mainnet_erc721_and_erc1155():
 
     assert missing_id.is_error is True
     assert "token_id is required" in missing_id.content[0].text
+
+    # An ERC-20 and an address without code are errors, not NFT balances.
+    assert erc20.is_error is True
+    assert "ERC-20" in erc20.content[0].text or "neither" in erc20.content[0].text
+    assert no_code.is_error is True
+    assert "No contract at" in no_code.content[0].text

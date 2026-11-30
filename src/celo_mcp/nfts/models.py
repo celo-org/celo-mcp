@@ -34,7 +34,14 @@ class NFTToken(BaseModel):
         None, description="Token metadata, when the metadata URI could be fetched"
     )
     metadata_uri: str | None = Field(None, description="Metadata URI")
-    balance: str | None = Field(None, description="Balance (for ERC1155)")
+    metadata_error: str | None = Field(
+        None,
+        description=(
+            "Why metadata is null when a metadata URI exists: the fetch timed "
+            "out, failed, was refused or returned something that is not a JSON "
+            "object"
+        ),
+    )
 
 
 class NFTCollection(BaseModel):

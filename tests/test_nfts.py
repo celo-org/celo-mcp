@@ -6,8 +6,13 @@ total_supply), so every call raised a ValidationError and the two NFT tools
 were unregistered. Reported in #67. These tests drive the service through
 fake contracts and a fake metadata server, then through the MCP server, so
 the models are built the same way they are in production.
+
+The metadata URI comes from whatever contract the caller names and the
+server runs unauthenticated, so the second half pins the fetch limits: body
+size, total time, redirect hops, and no private or loopback destinations.
 """
 
+import asyncio
 import base64
 import json
 from types import SimpleNamespace
@@ -17,12 +22,15 @@ import jsonschema
 import pytest
 from mcp import Client
 from web3 import Web3
+from web3.exceptions import BadFunctionCallOutput, ContractLogicError
 
 from celo_mcp import server
 from celo_mcp.nfts import NFTBalance, NFTCollection, NFTService, NFTToken
+from celo_mcp.nfts import service as nft_module
 from celo_mcp.nfts.service import (
     ERC721_INTERFACE_ID,
     ERC1155_INTERFACE_ID,
+    MAX_METADATA_BYTES,
     _parse_metadata,
     _parse_token_id,
     _resolve_uri,
@@ -31,6 +39,7 @@ from celo_mcp.nfts.service import (
 CONTRACT = "0x9f46B8290A6D41B28dA037aDE0C3eBe24a5D1160"
 OWNER = "0x29a6520A99656e5b17A34471D5d458eFD3696695"
 OTHER = "0x0000000000000000000000000000000000000001"
+GATEWAY = "https://ipfs.io/ipfs/"
 
 METADATA = {
     "name": "Punk #1",
@@ -40,8 +49,8 @@ METADATA = {
 }
 
 
-class _RevertError(Exception):
-    pass
+def _revert(message="execution reverted"):
+    return ContractLogicError(message, data="0x08c379a0")
 
 
 class _FakeFunction:
@@ -68,27 +77,39 @@ class _FakeFunctions:
     def __getattr__(self, name):
         def build(*args):
             if name not in self._table:
-                return _FakeFunction(_RevertError(f"{name} not implemented"))
+                return _FakeFunction(_revert(f"{name} not implemented"))
             value = self._table[name]
             if callable(value) and not isinstance(value, Exception):
-                value = value(*args)
+                try:
+                    value = value(*args)
+                except Exception as e:  # the fake "reverts" on .call()
+                    value = e
             return _FakeFunction(value)
 
         return build
 
 
 class _FakeEth:
-    def __init__(self, table):
+    def __init__(self, table, code=b"\x60\x80"):
         self._table = table
+        self._code = code
         self.addresses = []
 
     def contract(self, address, abi):
         self.addresses.append(address)
         return SimpleNamespace(functions=_FakeFunctions(self._table))
 
+    def get_code(self, address):
+        self.addresses.append(address)
+        return self._code
 
-def _interface(supported: str):
+
+def _interface(supported: str | None, *, erc165: bool = True):
+    """supportsInterface that says yes to one id, no to the rest."""
+
     def supports(interface_id: bytes) -> bool:
+        if not erc165:
+            raise _revert("no ERC-165")
         return "0x" + interface_id.hex() == supported
 
     return supports
@@ -101,7 +122,7 @@ ERC721_TABLE = {
     "totalSupply": 10_000,
     "ownerOf": lambda token_id: OWNER
     if token_id == 1
-    else _RevertError("ERC721: invalid token ID"),
+    else _revert("execution reverted: ERC721: invalid token ID"),
     "tokenURI": lambda token_id: f"ipfs://QmMeta/{token_id}.json",
     "balanceOf": lambda owner: 3 if owner == OWNER else 0,
 }
@@ -112,13 +133,37 @@ ERC1155_TABLE = {
     "balanceOf": lambda owner, token_id: 2 if (owner, token_id) == (OWNER, 7) else 0,
 }
 
+ERC20_TABLE = {
+    "supportsInterface": _interface(None, erc165=False),
+    "name": "Mento Dollar",
+    "symbol": "USDm",
+    "decimals": 18,
+    "totalSupply": 10**25,
+    "balanceOf": lambda owner: 5 * 10**18,
+}
 
-def _service(table, metadata_handler=None) -> NFTService:
-    client = SimpleNamespace(w3=SimpleNamespace(eth=_FakeEth(table)))
+PUBLIC_IP = "93.184.216.34"
+
+
+async def _public_resolver(host: str) -> list[str]:
+    return [PUBLIC_IP]
+
+
+def _service(
+    table, metadata_handler=None, *, code=b"\x60\x80", resolver=None, gateway=None
+) -> NFTService:
+    client = SimpleNamespace(
+        network="mainnet", w3=SimpleNamespace(eth=_FakeEth(table, code=code))
+    )
     transport = None
     if metadata_handler is not None:
         transport = httpx.MockTransport(metadata_handler)
-    return NFTService(client, transport=transport)
+    return NFTService(
+        client,
+        transport=transport,
+        resolver=resolver or _public_resolver,
+        ipfs_gateway=gateway or GATEWAY,
+    )
 
 
 def _serve(document, status=200):
@@ -137,34 +182,46 @@ def test_token_ids_accept_decimal_hex_and_int():
     assert _parse_token_id("1") == 1
     assert _parse_token_id(1) == 1
     assert _parse_token_id("0x0a") == 10
+    assert _parse_token_id("0XFF") == 255
     assert _parse_token_id(" 42 ") == 42
     assert _parse_token_id(str(2**256 - 1)) == 2**256 - 1
-    for bad in ("", "abc", "-1", str(2**256), True):
-        with pytest.raises(ValueError):
-            _parse_token_id(bad)
 
 
-def test_uris_substitute_erc1155_id_and_use_an_ipfs_gateway():
+@pytest.mark.parametrize(
+    "bad", ["", "abc", "-1", "+1", "1_0", "0x", "1.0", "1e3", str(2**256), True]
+)
+def test_token_ids_reject_anything_int_would_quietly_accept(bad):
+    with pytest.raises(ValueError):
+        _parse_token_id(bad)
+
+
+def test_uris_substitute_erc1155_id_and_use_the_gateway():
     assert _resolve_uri("https://x/{id}.json", 255) == (
         "https://x/" + "0" * 62 + "ff.json"
     )
     assert _resolve_uri("ipfs://QmA/1.json", 1) == "https://ipfs.io/ipfs/QmA/1.json"
     assert _resolve_uri("ipfs://ipfs/QmA", 1) == "https://ipfs.io/ipfs/QmA"
     assert _resolve_uri("https://x/1.json", 1) == "https://x/1.json"
+    assert (
+        _resolve_uri("ipfs://QmA", 1, "https://gw.example/ipfs")
+        == "https://gw.example/ipfs/QmA"
+    )
 
 
 def test_metadata_is_coerced_not_rejected():
     parsed = _parse_metadata(
         {
             "name": 7,
-            "image": "ipfs://QmI",
+            "image": "ipfs://QmI/{id}.png",
             "attributes": {"Hat": "Cap"},
             "unknown": "ignored",
-        }
+        },
+        token_id=1,
+        gateway="https://gw.example/",
     )
 
     assert parsed.name == "7"
-    assert parsed.image == "https://ipfs.io/ipfs/QmI"
+    assert parsed.image == "https://gw.example/QmI/" + "0" * 63 + "1.png"
     assert parsed.attributes == [{"trait_type": "Hat", "value": "Cap"}]
     assert parsed.description is None
 
@@ -172,7 +229,17 @@ def test_metadata_is_coerced_not_rejected():
     assert _parse_metadata({"attributes": None}).attributes == []
 
 
-# --- collection ------------------------------------------------------------
+def test_the_ipfs_gateway_comes_from_settings(monkeypatch):
+    monkeypatch.setenv("CELO_MCP_IPFS_GATEWAY", "https://gw.example/ipfs/")
+    client = SimpleNamespace(network="mainnet", w3=SimpleNamespace(eth=_FakeEth({})))
+
+    assert NFTService(client).ipfs_gateway == "https://gw.example/ipfs/"
+
+    monkeypatch.delenv("CELO_MCP_IPFS_GATEWAY")
+    assert NFTService(client).ipfs_gateway == nft_module.DEFAULT_IPFS_GATEWAY
+
+
+# --- collection and standard detection -------------------------------------
 
 
 async def test_erc721_collection_is_built_with_the_models_field_names():
@@ -200,12 +267,53 @@ async def test_erc1155_collection_tolerates_missing_name_symbol_supply():
 
 
 async def test_a_contract_without_erc165_is_treated_as_erc721():
-    table = {**ERC721_TABLE}
-    del table["supportsInterface"]
+    table = {**ERC721_TABLE, "supportsInterface": _interface(None, erc165=False)}
 
     collection = await _service(table).get_nft_collection_info(CONTRACT)
 
     assert collection.token_standard == "ERC721"
+
+
+async def test_an_address_with_no_code_is_an_error():
+    with pytest.raises(ValueError, match="No contract at"):
+        await _service(ERC721_TABLE, code=b"").get_nft_collection_info(CONTRACT)
+
+
+async def test_a_contract_denying_both_interfaces_is_an_error():
+    table = {**ERC721_TABLE, "supportsInterface": _interface(None)}
+
+    with pytest.raises(ValueError, match="neither ERC-721 nor ERC-1155"):
+        await _service(table).get_nft_collection_info(CONTRACT)
+
+
+async def test_an_erc20_is_refused_and_pointed_at_the_token_tools():
+    with pytest.raises(ValueError, match="looks like an ERC-20") as info:
+        await _service(ERC20_TABLE).get_nft_balance(CONTRACT, OWNER)
+
+    assert "get_token_balance" in str(info.value)
+
+
+async def test_an_rpc_failure_propagates_instead_of_becoming_a_guess():
+    table = {**ERC721_TABLE, "supportsInterface": ConnectionError("rpc down")}
+
+    with pytest.raises(ConnectionError, match="rpc down"):
+        await _service(table).get_nft_collection_info(CONTRACT)
+
+
+async def test_an_rpc_failure_on_owner_of_is_not_a_missing_token():
+    table = {**ERC721_TABLE, "ownerOf": httpx.ConnectError("rpc down")}
+
+    with pytest.raises(httpx.ConnectError):
+        await _service(table, _serve(METADATA)).get_nft_info(CONTRACT, 1)
+
+
+async def test_only_reverts_and_bad_outputs_are_optional():
+    table = {**ERC721_TABLE, "name": BadFunctionCallOutput("empty return")}
+
+    collection = await _service(table).get_nft_collection_info(CONTRACT)
+
+    assert collection.name is None
+    assert collection.symbol == "CPUNK"
 
 
 async def test_collection_rejects_an_invalid_address():
@@ -234,8 +342,10 @@ async def test_erc721_token_carries_owner_uri_and_fetched_metadata():
             "attributes": [{"trait_type": "Hat", "value": "Cap"}],
         },
         metadata_uri="https://ipfs.io/ipfs/QmMeta/1.json",
+        metadata_error=None,
     )
     assert served.requests == ["https://ipfs.io/ipfs/QmMeta/1.json"]
+    assert not hasattr(token, "balance")
 
 
 async def test_dead_metadata_leaves_the_on_chain_fields_intact():
@@ -246,6 +356,7 @@ async def test_dead_metadata_leaves_the_on_chain_fields_intact():
     assert token.owner == OWNER
     assert token.metadata_uri == "https://ipfs.io/ipfs/QmMeta/1.json"
     assert token.metadata is None
+    assert token.metadata_error == "HTTP 504"
     assert token.name is None
 
 
@@ -255,6 +366,7 @@ async def test_metadata_that_is_not_an_object_is_dropped():
     )
 
     assert token.metadata is None
+    assert token.metadata_error == "metadata document is not a JSON object"
 
 
 async def test_on_chain_data_uri_metadata_is_decoded_locally():
@@ -282,9 +394,14 @@ async def test_erc1155_token_has_no_owner_and_fills_the_id_template():
     assert token.name == "Badge"
 
 
-async def test_a_nonexistent_erc721_token_is_an_error_not_an_empty_token():
-    with pytest.raises(ValueError, match="Token 2 does not exist"):
+async def test_a_nonexistent_erc721_token_is_an_error_without_revert_bytes():
+    with pytest.raises(ValueError) as info:
         await _service(ERC721_TABLE, _serve(METADATA)).get_nft_info(CONTRACT, "2")
+
+    message = str(info.value)
+    assert message.startswith(f"Token 2 does not exist on {CONTRACT}")
+    assert "ERC721: invalid token ID" in message
+    assert "0x08c379a0" not in message
 
 
 async def test_token_rejects_bad_inputs():
@@ -293,6 +410,127 @@ async def test_token_rejects_bad_inputs():
         await service.get_nft_info("nope", "1")
     with pytest.raises(ValueError, match="Invalid token ID"):
         await service.get_nft_info(CONTRACT, "one")
+
+
+# --- metadata fetch limits -------------------------------------------------
+
+
+async def test_an_oversized_body_is_cut_off_and_reported():
+    big = b'{"name": "' + b"x" * MAX_METADATA_BYTES + b'"}'
+
+    def handler(request):
+        # No Content-Length, so the streaming byte count has to catch it.
+        return httpx.Response(200, stream=httpx.ByteStream(big))
+
+    token = await _service(ERC721_TABLE, handler).get_nft_info(CONTRACT, 1)
+
+    assert token.metadata is None
+    assert token.metadata_error == (
+        f"metadata document is larger than {MAX_METADATA_BYTES} bytes"
+    )
+    assert token.owner == OWNER
+
+
+async def test_a_declared_oversized_body_is_refused_before_reading():
+    def handler(request):
+        return httpx.Response(
+            200,
+            headers={"content-length": str(MAX_METADATA_BYTES + 1)},
+            stream=httpx.ByteStream(b"{}"),
+        )
+
+    token = await _service(ERC721_TABLE, handler).get_nft_info(CONTRACT, 1)
+
+    assert token.metadata is None
+    assert "larger than" in token.metadata_error
+
+
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "http://10.0.0.5/meta.json",
+        "http://127.0.0.1:8545/",
+        "http://169.254.169.254/latest/meta-data/",
+        "http://[::1]/meta.json",
+        "http://[::ffff:192.168.1.1]/meta.json",
+        "http://localhost/meta.json",
+        "http://user:pw@nft.example/meta.json",
+        "ftp://nft.example/meta.json",
+    ],
+)
+async def test_private_loopback_and_credentialed_urls_are_never_fetched(uri):
+    def handler(request):
+        raise AssertionError(f"fetched {request.url}")
+
+    table = {**ERC721_TABLE, "tokenURI": uri}
+    token = await _service(table, handler).get_nft_info(CONTRACT, 1)
+
+    assert token.metadata is None
+    assert token.metadata_error
+    assert token.metadata_uri == uri
+
+
+async def test_a_hostname_resolving_to_a_private_address_is_never_fetched():
+    def handler(request):
+        raise AssertionError(f"fetched {request.url}")
+
+    async def internal(host):
+        return [PUBLIC_IP, "10.1.2.3"]
+
+    table = {**ERC721_TABLE, "tokenURI": "https://metadata.internal/1.json"}
+    token = await _service(table, handler, resolver=internal).get_nft_info(CONTRACT, 1)
+
+    assert token.metadata is None
+    assert "private, loopback or reserved" in token.metadata_error
+
+
+async def test_redirects_are_followed_three_times_and_each_hop_is_checked():
+    def handler(request):
+        handler.requests.append(str(request.url))
+        path = request.url.path
+        if path == "/1.json":
+            return httpx.Response(302, headers={"location": "/2.json"})
+        if path == "/2.json":
+            return httpx.Response(302, headers={"location": "http://10.0.0.1/x"})
+        raise AssertionError(f"fetched {request.url}")
+
+    handler.requests = []
+    table = {**ERC721_TABLE, "tokenURI": "https://nft.example/1.json"}
+    token = await _service(table, handler).get_nft_info(CONTRACT, 1)
+
+    assert token.metadata is None
+    assert "private, loopback or reserved" in token.metadata_error
+    assert handler.requests == [
+        "https://nft.example/1.json",
+        "https://nft.example/2.json",
+    ]
+
+
+async def test_too_many_redirects_stop():
+    def handler(request):
+        n = int(request.url.path.strip("/") or 0)
+        handler.count += 1
+        return httpx.Response(302, headers={"location": f"/{n + 1}"})
+
+    handler.count = 0
+    table = {**ERC721_TABLE, "tokenURI": "https://nft.example/0"}
+    token = await _service(table, handler).get_nft_info(CONTRACT, 1)
+
+    assert token.metadata_error == "more than 3 redirects"
+    assert handler.count == 4
+
+
+async def test_the_fetch_has_a_total_deadline(monkeypatch):
+    monkeypatch.setattr(nft_module, "METADATA_TIMEOUT_SECONDS", 0.05)
+
+    async def slow(request):
+        await asyncio.sleep(1)
+        return httpx.Response(200, json=METADATA)
+
+    token = await _service(ERC721_TABLE, slow).get_nft_info(CONTRACT, 1)
+
+    assert token.metadata is None
+    assert token.metadata_error == "timed out after 0.05s"
 
 
 # --- balance ---------------------------------------------------------------
@@ -312,14 +550,15 @@ async def test_erc721_balance_counts_the_owners_tokens():
     )
 
 
-async def test_erc721_balance_ignores_a_token_id_and_checksums_the_owner():
+async def test_erc721_balance_ignores_a_token_id_and_echoes_checksums():
     balance = await _service(ERC721_TABLE).get_nft_balance(
-        CONTRACT, OWNER.lower(), token_id="1"
+        CONTRACT.lower(), OWNER.lower(), token_id="1"
     )
 
     assert balance.balance == "3"
     assert balance.token_id is None
-    assert balance.owner_address == OWNER.lower()
+    assert balance.owner_address == OWNER
+    assert balance.contract_address == CONTRACT
 
 
 async def test_erc1155_balance_is_for_one_token_id():
@@ -380,6 +619,7 @@ async def test_nft_tools_are_registered_read_only_with_titles_and_schemas():
     ]
     assert server.OUTPUT_MODELS["get_nft_info"] is NFTToken
     assert server.OUTPUT_MODELS["get_nft_balance"] is NFTBalance
+    assert "balance" not in tools["get_nft_info"].output_schema["properties"]
 
 
 async def test_get_nft_info_result_matches_its_output_schema(nft_service):
@@ -417,3 +657,14 @@ async def test_erc1155_balance_without_token_id_is_a_clear_tool_error(monkeypatc
     assert result.is_error is True
     assert "ERC-1155" in result.content[0].text
     assert "token_id is required" in result.content[0].text
+
+
+async def test_an_erc20_address_is_a_tool_error_not_a_balance(monkeypatch):
+    monkeypatch.setattr(server, "nft_service", _service(ERC20_TABLE))
+
+    result = await server.call_tool_result(
+        "get_nft_balance", {"contract_address": CONTRACT, "address": OWNER}
+    )
+
+    assert result.is_error is True
+    assert "looks like an ERC-20" in result.content[0].text
