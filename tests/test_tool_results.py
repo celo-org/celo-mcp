@@ -40,11 +40,11 @@ def token_service(monkeypatch):
 
 
 async def test_unknown_tool_is_an_error_that_lists_the_real_tools():
-    result = await server.call_tool_result("get_nft_info", {})
+    result = await server.call_tool_result("get_nft_floor_price", {})
 
     assert result.is_error is True
     text = result.content[0].text
-    assert "Unknown tool: get_nft_info" in text
+    assert "Unknown tool: get_nft_floor_price" in text
     assert "get_token_info" in text
 
 
