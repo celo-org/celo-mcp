@@ -147,7 +147,7 @@ The list below is what the server registers; `tests/test_readme_tools.py` fails
 if the two drift apart. Every tool except `request_faucet_funds` only reads from
 the chain: nothing here signs or sends a transaction. The two faucet tools are
 only listed when `CELO_MCP_FAUCET_API_KEY` is set, so a server without a key
-exposes 20 read-only tools.
+exposes 22 read-only tools.
 
 #### Blockchain Data Operations
 
@@ -256,18 +256,32 @@ exposes 20 read-only tools.
     - Get network-wide staking information including total votes and participation metrics
     - No parameters required
 
+#### Agent Identity and Reputation (ERC-8004)
+
+Read-only views over the [ERC-8004](https://docs.celo.org/build-on-celo/build-with-ai/build-with-ai/erc-8004) Identity and Reputation Registries. The addresses follow the selected network, so testnet mode reads the Celo Sepolia registries.
+
+21. **get_agent_identity**
+
+    - Resolve an agent by id: the owner of its ERC-721 token, its agent wallet, its registration URI, and the registration JSON behind that URI when it is `https://` or `ipfs://` (fetched with a 10 s timeout and a 256 KiB cap; anything else leaves `registration` null and explains why in `registration_error`)
+    - An unregistered id is an error ("Agent not found"), not a traceback
+    - Parameters: `agent_id`
+
+22. **get_agent_reputation**
+    - Summarise the feedback clients left for an agent: the client addresses, the feedback count, the aggregate value with its decimals (also pre-scaled in `summary_value_formatted`), and every non-revoked feedback entry. An agent with no clients returns an empty summary
+    - Parameters: `agent_id`, `tag1` (optional), `tag2` (optional)
+
 #### Faucet Operations
 
 Both faucet tools are testnet-only and require `CELO_MCP_FAUCET_API_KEY` (see
 [Faucet access](#faucet-access) below).
 
-21. **request_faucet_funds**
+23. **request_faucet_funds**
 
     - Request testnet CELO for an address. Returns the payout transaction hash if it lands while the request is open, otherwise a `request_key` to poll with
     - Sends **3 CELO** per request, and **CELO only** — no USDm or other stablecoins
     - Parameters: `beneficiary`, `network` (optional, only celo-sepolia), `wait` (optional, default true)
 
-22. **get_faucet_request_status**
+24. **get_faucet_request_status**
     - Check whether a queued faucet request has paid out
     - Parameters: `request_key`, `network` (optional, only celo-sepolia)
 

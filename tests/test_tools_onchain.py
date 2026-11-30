@@ -25,6 +25,8 @@ pytestmark = pytest.mark.skipif(
 
 USDM = "0x765DE816845861e75A25fCA122bb6898B8B1282a"
 GOVERNANCE = "0xD533Ca259b330c7A88f74E000a3FaEa2d63B7972"
+# Mainnet ERC-8004 agent 1: the first id whose getClients() is non-empty.
+AGENT_WITH_FEEDBACK = 1
 ERC20_ABI = [
     {
         "name": "balanceOf",
@@ -97,6 +99,8 @@ async def test_every_read_tool_returns_a_valid_result():
             "get_validator_groups": {"page_size": 2},
             "get_validator_group_details": {"group_address": group},
             "get_total_staking_info": {},
+            "get_agent_identity": {"agent_id": AGENT_WITH_FEEDBACK},
+            "get_agent_reputation": {"agent_id": AGENT_WITH_FEEDBACK},
         }
 
         tools = (await client.list_tools()).tools

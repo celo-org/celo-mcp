@@ -20,6 +20,8 @@ from mcp.types import (
 )
 from pydantic import BaseModel
 
+from .agents import AgentService
+from .agents.models import AgentIdentity, AgentReputation
 from .blockchain_data import BlockchainDataService
 from .config import get_settings
 from .contracts import ContractService
@@ -64,6 +66,7 @@ contract_service: ContractService = None
 transaction_service: TransactionService = None
 governance_service: GovernanceService = None
 staking_service: StakingService = None
+agent_service: AgentService = None
 faucet_service: FaucetService = None
 
 
@@ -560,6 +563,73 @@ def _tool_definitions() -> list[Tool]:
             ),
             inputSchema={"type": "object", "properties": {}, "required": []},
         ),
+        # ERC-8004 agent identity and reputation
+        Tool(
+            name="get_agent_identity",
+            description=(
+                "Resolve an AI agent registered in the ERC-8004 Identity "
+                "Registry on Celo: the owner of the agent token, its agent "
+                "wallet, its registration URI, and the registration JSON "
+                "behind that URI when it is an https:// or ipfs:// link "
+                "(fetched with a 10 second timeout and a 256 KiB cap). Reads "
+                "the mainnet registry, or the Celo Sepolia one in testnet mode."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "agent_id": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": (
+                            "The agent id: the ERC-721 token id in the Identity "
+                            "Registry."
+                        ),
+                    }
+                },
+                "required": ["agent_id"],
+            },
+        ),
+        Tool(
+            name="get_agent_reputation",
+            description=(
+                "Summarise the feedback clients have left for an ERC-8004 agent "
+                "in the Reputation Registry on Celo: the addresses that gave "
+                "feedback, the feedback count, the aggregate value with its "
+                "decimals, and every non-revoked feedback entry. Optionally "
+                "filter by tag1 and tag2. An agent with no feedback returns an "
+                "empty summary, not an error."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "agent_id": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": (
+                            "The agent id: the ERC-721 token id in the Identity "
+                            "Registry."
+                        ),
+                    },
+                    "tag1": {
+                        "type": "string",
+                        "description": (
+                            "Only count feedback with this first tag. Empty for "
+                            "all feedback."
+                        ),
+                        "default": "",
+                    },
+                    "tag2": {
+                        "type": "string",
+                        "description": (
+                            "Only count feedback with this second tag. Empty for "
+                            "all feedback."
+                        ),
+                        "default": "",
+                    },
+                },
+                "required": ["agent_id"],
+            },
+        ),
         # Faucet operations
         Tool(
             name="request_faucet_funds",
@@ -648,6 +718,8 @@ OUTPUT_MODELS: dict[str, type[BaseModel]] = {
     "get_activatable_stakes": ActivatableStakes,
     "get_validator_groups": PaginatedValidatorGroups,
     "get_validator_group_details": ValidatorGroup,
+    "get_agent_identity": AgentIdentity,
+    "get_agent_reputation": AgentReputation,
     "request_faucet_funds": FaucetRequestResult,
     "get_faucet_request_status": FaucetStatusResult,
 }
@@ -683,6 +755,8 @@ TOOL_TITLES: dict[str, str] = {
     "get_validator_groups": "Validator groups",
     "get_validator_group_details": "Validator group details",
     "get_total_staking_info": "Network staking totals",
+    "get_agent_identity": "ERC-8004 agent identity",
+    "get_agent_reputation": "ERC-8004 agent reputation",
     "request_faucet_funds": "Request testnet CELO",
     "get_faucet_request_status": "Faucet request status",
 }
@@ -759,6 +833,20 @@ async def _get_account(arguments: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+def _agent_id(arguments: dict[str, Any]) -> int:
+    """Read agent_id as a non-negative integer; digit strings are accepted."""
+    value = arguments["agent_id"]
+    if isinstance(value, bool) or not isinstance(value, int | str):
+        raise ValueError("agent_id must be a non-negative integer")
+    try:
+        agent_id = int(value)
+    except ValueError:
+        raise ValueError("agent_id must be a non-negative integer") from None
+    if agent_id < 0:
+        raise ValueError("agent_id must be a non-negative integer")
+    return agent_id
+
+
 async def _get_celo_balances(arguments: dict[str, Any]) -> list[dict[str, Any]]:
     result = await token_service.get_celo_balances(arguments["address"])
     return [balance.model_dump() for balance in result]
@@ -833,6 +921,11 @@ TOOL_HANDLERS: dict[str, Callable[[dict[str, Any]], Awaitable[Any]]] = {
         lambda a: staking_service.get_validator_group_details(a["group_address"])
     ),
     "get_total_staking_info": lambda a: staking_service.get_total_staking_info(),
+    # ERC-8004 agents
+    "get_agent_identity": lambda a: agent_service.get_agent_identity(_agent_id(a)),
+    "get_agent_reputation": lambda a: agent_service.get_agent_reputation(
+        _agent_id(a), a.get("tag1", ""), a.get("tag2", "")
+    ),
     # Faucet
     "request_faucet_funds": lambda a: faucet_service.request_funds(
         a["beneficiary"], a.get("network", "celo-sepolia"), a.get("wait", True)
@@ -933,7 +1026,8 @@ server = Server(
 def init_services() -> None:
     """Instantiate the module-global services. Shared by every transport."""
     global blockchain_service, token_service, nft_service, contract_service
-    global transaction_service, governance_service, staking_service, faucet_service
+    global transaction_service, governance_service, staking_service, agent_service
+    global faucet_service
 
     # Setup logging
     setup_logging()
@@ -949,6 +1043,7 @@ def init_services() -> None:
     transaction_service = TransactionService(client)
     governance_service = GovernanceService(client)
     staking_service = StakingService(client)
+    agent_service = AgentService(client)
 
     # The faucet is reached over plain HTTP and never touches an RPC endpoint,
     # so it takes no client.
@@ -956,7 +1051,7 @@ def init_services() -> None:
 
     logger.info(
         "Initialized services: Blockchain Data, Tokens, NFTs, Contracts, "
-        "Transactions, Governance, Staking, Faucet"
+        "Transactions, Governance, Staking, Agents, Faucet"
     )
 
 
