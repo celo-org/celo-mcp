@@ -575,8 +575,9 @@ def _tool_definitions() -> list[Tool]:
                 "when the asset is on the Celo facilitator's supported list. "
                 "Handles x402 v2 (payment-required header) and v1 (accepts in "
                 "the body). A non-402 response returns is_x402 false with the "
-                "status code. HTTPS only; redirects are not followed; no body "
-                "is sent; responses are capped at 64 KiB. This server never "
+                "status code. HTTPS on port 443 to public hosts only; no URL "
+                "credentials; redirects are not followed; no body is sent; "
+                "10 second deadline; responses capped at 64 KiB. This server never "
                 "pays: use the result to decide whether to pay from your own "
                 "wallet."
             ),
@@ -720,7 +721,8 @@ OUTPUT_MODELS: dict[str, type[BaseModel]] = {
     "get_faucet_request_status": FaucetStatusResult,
 }
 
-# Everything except the faucet only reads from the chain.
+# Everything except the faucet only reads: from the chain, or for the x402
+# tools from third-party HTTPS endpoints.
 _WRITE_TOOLS = {"request_faucet_funds"}
 
 # The faucet tools need CELO_MCP_FAUCET_API_KEY. Without it they are not listed

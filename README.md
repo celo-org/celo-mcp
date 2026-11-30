@@ -77,7 +77,7 @@ Celo runs a public instance of this server over Streamable HTTP:
 https://mcp.celo.org/mcp
 ```
 
-It exposes the 20 read-only tools against Celo mainnet, with no authentication
+It exposes the 22 read-only tools against Celo mainnet, with no authentication
 and no faucet. Connect from any remote-capable MCP client, for example:
 
 ```bash
@@ -145,9 +145,11 @@ celo-mcp-server
 
 The list below is what the server registers; `tests/test_readme_tools.py` fails
 if the two drift apart. Every tool except `request_faucet_funds` only reads from
-the chain: nothing here signs or sends a transaction. The two faucet tools are
-only listed when `CELO_MCP_FAUCET_API_KEY` is set, so a server without a key
-exposes 20 read-only tools.
+the chain, apart from the two x402 tools, which read third-party HTTPS
+endpoints (a seller's URL and the Celo facilitator): nothing here signs or
+sends a transaction. The two faucet tools are only listed when
+`CELO_MCP_FAUCET_API_KEY` is set, so a server without a key exposes 22
+read-only tools.
 
 #### Blockchain Data Operations
 
@@ -265,7 +267,7 @@ agent can decide whether to pay from its own wallet.
 21. **get_x402_payment_requirements**
 
     - Request a URL without a payment header and decode the HTTP 402 terms: scheme, network, `pay_to`, asset, atomic `amount`, timeout, `extra`, plus `amount_formatted` when the asset is on the Celo facilitator's list. Handles x402 v2 (`payment-required` header) and v1 (`accepts` in the body); a non-402 response returns `is_x402: false` with the status code
-    - HTTPS only, no redirects, no request body, never sends `X-PAYMENT` or `payment-signature`, response capped at 64 KiB
+    - HTTPS on port 443 only, to hosts that resolve to public addresses (the vetted address is pinned for the connection); no URL credentials, no redirects, no request body, never sends `X-PAYMENT` or `payment-signature`; one 10 s deadline for the whole exchange, response capped at 64 KiB and the header at 16 KiB
     - Parameters: `url`, `method` (optional, GET or POST, default GET)
 
 22. **get_x402_facilitator_support**

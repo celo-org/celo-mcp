@@ -47,7 +47,13 @@ class X402Kind(BaseModel):
     )
     extra: dict[str, Any] = Field(
         default_factory=dict,
-        description="The kind's raw extra object, for fields not modelled here",
+        description=(
+            "The kind's raw extra object, for fields not modelled here. "
+            "Dropped (empty) when it exceeds the size cap; see error."
+        ),
+    )
+    error: str | None = Field(
+        None, description="Set when part of the kind was dropped, and why"
     )
 
 
@@ -108,8 +114,12 @@ class X402Offer(BaseModel):
         default_factory=dict,
         description=(
             "Scheme-specific data, e.g. the asset's EIP-712 name and version "
-            "and the assetTransferMethod"
+            "and the assetTransferMethod. Dropped (empty) when it exceeds the "
+            "size cap; see error."
         ),
+    )
+    error: str | None = Field(
+        None, description="Set when part of the offer was dropped, and why"
     )
 
 
@@ -120,7 +130,10 @@ class X402PaymentRequirements(BaseModel):
     method: str = Field(..., description="HTTP method used")
     status_code: int = Field(..., description="HTTP status the server returned")
     is_x402: bool = Field(
-        ..., description="Whether the server answered with x402 payment terms"
+        ...,
+        description=(
+            "Whether the server answered 402 with at least one decodable x402 offer"
+        ),
     )
     x402_version: int | None = Field(None, description="x402 protocol version")
     resource: str | None = Field(None, description="URL of the paid resource")
@@ -135,6 +148,7 @@ class X402PaymentRequirements(BaseModel):
         None,
         description=(
             "Set when the response was a 402 whose payment terms could not be "
-            "decoded, or when the seller included an error message"
+            "decoded or had no usable offer, when some offers were skipped, or "
+            "when the seller included an error message"
         ),
     )
