@@ -256,18 +256,34 @@ exposes 20 read-only tools.
     - Get network-wide staking information including total votes and participation metrics
     - No parameters required
 
+#### x402 Operations
+
+Read-only discovery for [x402](https://x402.org) paid APIs on Celo. The server
+never pays: it reads a seller's terms and the facilitator's asset list so an
+agent can decide whether to pay from its own wallet.
+
+21. **get_x402_payment_requirements**
+
+    - Request a URL without a payment header and decode the HTTP 402 terms: scheme, network, `pay_to`, asset, atomic `amount`, timeout, `extra`, plus `amount_formatted` when the asset is on the Celo facilitator's list. Handles x402 v2 (`payment-required` header) and v1 (`accepts` in the body); a non-402 response returns `is_x402: false` with the status code
+    - HTTPS only, no redirects, no request body, never sends `X-PAYMENT` or `payment-signature`, response capped at 64 KiB
+    - Parameters: `url`, `method` (optional, GET or POST, default GET)
+
+22. **get_x402_facilitator_support**
+    - List the kinds the Celo x402 facilitator settles: scheme, network, protocol version, extensions, default asset and supported assets with symbol, decimals and transfer method
+    - Parameters: `network` (optional, mainnet or testnet, default mainnet)
+
 #### Faucet Operations
 
 Both faucet tools are testnet-only and require `CELO_MCP_FAUCET_API_KEY` (see
 [Faucet access](#faucet-access) below).
 
-21. **request_faucet_funds**
+23. **request_faucet_funds**
 
     - Request testnet CELO for an address. Returns the payout transaction hash if it lands while the request is open, otherwise a `request_key` to poll with
     - Sends **3 CELO** per request, and **CELO only** — no USDm or other stablecoins
     - Parameters: `beneficiary`, `network` (optional, only celo-sepolia), `wait` (optional, default true)
 
-22. **get_faucet_request_status**
+24. **get_faucet_request_status**
     - Check whether a queued faucet request has paid out
     - Parameters: `request_key`, `network` (optional, only celo-sepolia)
 

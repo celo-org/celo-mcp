@@ -14,7 +14,7 @@ from celo_mcp.server import TOOL_HANDLERS, list_tools
 
 README = Path(__file__).resolve().parents[1] / "README.md"
 
-_ENTRY = re.compile(r"^\d+\. \*\*(?P<name>[a-z_]+)\*\*\s*$")
+_ENTRY = re.compile(r"^\d+\. \*\*(?P<name>[a-z][a-z0-9_]*)\*\*\s*$")
 _PARAM = re.compile(r"`([a-z_][a-z0-9_]*)`")
 
 
