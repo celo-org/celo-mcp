@@ -118,7 +118,7 @@ ERC20_DECIMALS_ABI = [
 ERC721_INTERFACE_ID = "0x80ac58cd"
 ERC1155_INTERFACE_ID = "0xd9b67a26"
 
-DEFAULT_IPFS_GATEWAY = "https://ipfs.io/ipfs/"
+DEFAULT_IPFS_GATEWAY = "https://ipfs.filebase.io/ipfs/"
 
 # The metadata URI comes from tokenURI() of whatever contract the caller
 # names, and the server runs unauthenticated, so the fetch is bounded in

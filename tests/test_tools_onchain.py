@@ -34,6 +34,8 @@ MINIKLAIM_BADGES = "0x79c5d6365f447d1f707ea6d4bde5d6a96f181cf7"
 MINIKLAIM_HOLDER = "0xc055e67ea24c14d2b9bc35a200b6fe75d6b29106"
 # The burn address: no code, so not a contract of any kind.
 DEAD = "0x000000000000000000000000000000000000dEaD"
+# Mainnet ERC-8004 agent 1: the first id whose getClients() is non-empty.
+AGENT_WITH_FEEDBACK = 1
 ERC20_ABI = [
     {
         "name": "balanceOf",
@@ -86,6 +88,11 @@ async def test_every_read_tool_returns_a_valid_result():
             "get_stable_token_balance": {"address": GOVERNANCE},
             "get_nft_info": {"contract_address": CELOPUNKS, "token_id": "1"},
             "get_nft_balance": {"contract_address": CELOPUNKS, "address": GOVERNANCE},
+            "get_mento_quote": {
+                "from_token": "USDm",
+                "to_token": "CELO",
+                "amount": 100,
+            },
             "get_gas_fee_data": {},
             "call_contract_function": {
                 "contract_address": USDM,
@@ -108,6 +115,8 @@ async def test_every_read_tool_returns_a_valid_result():
             "get_validator_groups": {"page_size": 2},
             "get_validator_group_details": {"group_address": group},
             "get_total_staking_info": {},
+            "get_agent_identity": {"agent_id": AGENT_WITH_FEEDBACK},
+            "get_agent_reputation": {"agent_id": AGENT_WITH_FEEDBACK},
         }
 
         tools = (await client.list_tools()).tools
@@ -215,3 +224,39 @@ async def test_nft_tools_read_a_mainnet_erc721_and_erc1155():
     assert "ERC-20" in erc20.content[0].text or "neither" in erc20.content[0].text
     assert no_code.is_error is True
     assert "No contract at" in no_code.content[0].text
+
+
+async def test_mento_quote_reads_the_live_broker():
+    # The Broker's exchange list is governance-controlled. Today it has no
+    # USDm/CELO exchange (CELO left the Mento pools), so the issue's headline
+    # pair is a well-formed "no direct pair" answer; if a CELO pool returns,
+    # the quote must land in a sane price band instead.
+    async with Client(server.server) as client:
+        usdm_celo = await client.call_tool(
+            "get_mento_quote",
+            {"from_token": "USDm", "to_token": "CELO", "amount": "100"},
+        )
+        usdm_brlm = await client.call_tool(
+            "get_mento_quote",
+            {"from_token": "USDm", "to_token": "BRLm", "amount": "100"},
+        )
+
+    celo = usdm_celo.structured_content
+    assert celo["network"] == "mainnet"
+    assert celo["broker"] == "0x777A8255cA72412f0d706dc03C9D1987306B4CaD"
+    assert celo["amount_in"] == str(100 * 10**18)
+    if celo["available"]:
+        celo_per_usd = float(celo["rate"])
+        assert 0.01 < 1 / celo_per_usd < 100, celo  # 0.01 to 100 USD per CELO
+        assert celo["exchange_id"].startswith("0x") and len(celo["exchange_id"]) == 66
+    else:
+        assert celo["reason"] == "no direct Mento pair", celo
+
+    # USDm/BRLm is a live single-exchange pair: a positive quote with the
+    # implied rate inside a plausible USD/BRL band.
+    brl = usdm_brlm.structured_content
+    assert brl["available"] is True, brl
+    assert int(brl["amount_out"]) > 0
+    assert 1 < float(brl["rate"]) < 20, brl["rate"]
+    assert brl["exchange_provider"].startswith("0x")
+    assert brl["exchange_id"].startswith("0x") and len(brl["exchange_id"]) == 66
