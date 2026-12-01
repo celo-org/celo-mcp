@@ -716,3 +716,59 @@ async def test_facilitator_support_rejects_malformed_list():
 
     with pytest.raises(ValueError, match="no 'kinds' list"):
         await service.get_facilitator_support()
+
+
+async def test_check_seller_reads_vet402_without_a_key():
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"recommendation": "ALLOW"})
+
+    service = X402Service(transport=httpx.MockTransport(handler))
+    result = await service.check_seller(SELLER_URL, "post")
+    (request,) = seen
+    assert request.method == "GET" and request.headers["host"] == "vet402.com"
+    assert request.url.path == "/api/v1/check" and result["recommendation"] == "ALLOW"
+    assert dict(request.url.params) == {"url": SELLER_URL, "method": "POST"}
+    assert "authorization" not in request.headers
+    with pytest.raises(ValueError, match="https"):
+        await service.check_seller("http://api.example.com/x")
+    assert len(seen) == 1
+    down = X402Service(transport=httpx.MockTransport(lambda r: httpx.Response(503)))
+    with pytest.raises(ValueError, match="503"):
+        await down.check_seller(SELLER_URL)
+
+
+async def test_check_seller_rejects_a_json_array():
+    service = X402Service(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(200, content=b"[]")
+        )
+    )
+
+    with pytest.raises(ValueError, match="not a JSON object"):
+        await service.check_seller(SELLER_URL)
+
+
+async def test_check_seller_rejects_invalid_json():
+    service = X402Service(
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, content=b"{"))
+    )
+
+    with pytest.raises(ValueError, match="invalid JSON"):
+        await service.check_seller(SELLER_URL)
+
+
+async def test_check_seller_rejects_unsupported_method_before_any_request():
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"recommendation": "ALLOW"})
+
+    service = X402Service(transport=httpx.MockTransport(handler))
+    with pytest.raises(ValueError, match="Unsupported method: DELETE"):
+        await service.check_seller(SELLER_URL, "DELETE")
+
+    assert seen == []
