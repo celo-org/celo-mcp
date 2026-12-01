@@ -798,6 +798,18 @@ def _tool_definitions() -> list[Tool]:
                 "required": [],
             },
         ),
+        Tool(
+            name="check_x402_seller",
+            description="Read vet402's record for an x402 URL. Key-less, no payment.",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "url": {"type": "string", "description": "Absolute https URL."},
+                    "method": {"type": "string", "enum": list(SUPPORTED_METHODS)},
+                },
+                "required": ["url"],
+            },
+        ),
         # Faucet operations
         Tool(
             name="request_faucet_funds",
@@ -935,6 +947,7 @@ TOOL_TITLES: dict[str, str] = {
     "get_agent_reputation": "ERC-8004 agent reputation",
     "get_x402_payment_requirements": "x402 payment terms of a URL",
     "get_x402_facilitator_support": "x402 facilitator supported assets",
+    "check_x402_seller": "x402 seller record",
     "request_faucet_funds": "Request testnet CELO",
     "get_faucet_request_status": "Faucet request status",
 }
@@ -1137,6 +1150,7 @@ TOOL_HANDLERS: dict[str, Callable[[dict[str, Any]], Awaitable[Any]]] = {
     "get_x402_facilitator_support": (
         lambda a: x402_service.get_facilitator_support(a.get("network", "mainnet"))
     ),
+    "check_x402_seller": lambda a: x402_service.check_seller(a["url"], a.get("method")),
     # Faucet
     "request_faucet_funds": lambda a: faucet_service.request_funds(
         a["beneficiary"], a.get("network", "celo-sepolia"), a.get("wait", True)

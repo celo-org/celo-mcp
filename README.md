@@ -146,10 +146,10 @@ celo-mcp-server
 
 The list below is what the server registers; `tests/test_readme_tools.py` fails
 if the two drift apart. Every tool except `request_faucet_funds` only reads from
-the chain, apart from the two x402 tools, which read third-party HTTPS
+the chain, apart from the three x402 tools, which read third-party HTTPS
 endpoints (a seller's URL and the Celo facilitator): nothing here signs or
 sends a transaction. The two faucet tools are only listed when
-`CELO_MCP_FAUCET_API_KEY` is set, so a server without a key exposes 27 read-only tools.
+`CELO_MCP_FAUCET_API_KEY` is set, so a server without a key exposes 28 read-only tools.
 
 #### Blockchain Data Operations
 
@@ -305,18 +305,21 @@ agent can decide whether to pay from its own wallet.
     - List the kinds the Celo x402 facilitator settles: scheme, network, protocol version, extensions, default asset and supported assets with symbol, decimals and transfer method
     - Parameters: `network` (optional, mainnet or testnet, default mainnet)
 
+28. **check_x402_seller**
+    - Parameters: `url`, `method` (optional, GET or POST)
+
 #### Faucet Operations
 
 Both faucet tools are testnet-only and require `CELO_MCP_FAUCET_API_KEY` (see
 [Faucet access](#faucet-access) below).
 
-28. **request_faucet_funds**
+29. **request_faucet_funds**
 
     - Request testnet CELO for an address. Returns the payout transaction hash if it lands while the request is open, otherwise a `request_key` to poll with
     - Sends **3 CELO** per request, and **CELO only** — no USDm or other stablecoins
     - Parameters: `beneficiary`, `network` (optional, only celo-sepolia), `wait` (optional, default true)
 
-29. **get_faucet_request_status**
+30. **get_faucet_request_status**
     - Check whether a queued faucet request has paid out
     - Parameters: `request_key`, `network` (optional, only celo-sepolia)
 

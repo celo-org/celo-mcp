@@ -22,7 +22,7 @@ import logging
 import socket
 from decimal import Decimal, InvalidOperation
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 import httpx
 
@@ -180,6 +180,36 @@ class X402Service:
             if isinstance(payload.get("signers"), dict)
             else {},
         )
+
+    async def check_seller(self, url: str, method: str | None = None) -> dict[str, Any]:
+        parts = urlsplit(url if isinstance(url, str) else "")
+        if parts.scheme.lower() != "https" or not parts.hostname or "@" in parts.netloc:
+            raise ValueError("url must be an absolute https URL, without credentials")
+        params = {"url": url}
+        if method:
+            if not isinstance(method, str):
+                raise ValueError("method must be a string")
+            method = method.upper()
+            if method not in SUPPORTED_METHODS:
+                raise ValueError(
+                    f"Unsupported method: {method}. This tool only sends "
+                    f"{' or '.join(SUPPORTED_METHODS)}."
+                )
+            params["method"] = method
+        status, headers, body = await self._fetch(
+            "GET", "https://vet402.com/api/v1/check?" + urlencode(params)
+        )
+        if status != 200:
+            retry_after = headers.get("retry-after") if status == 429 else None
+            extra = f"; Retry-After: {retry_after}" if retry_after else ""
+            raise ValueError(f"vet402.com returned HTTP {status}{extra}")
+        try:
+            payload = json.loads(body)
+        except ValueError as e:
+            raise ValueError(f"vet402.com returned invalid JSON: {e}") from e
+        if not isinstance(payload, dict):
+            raise ValueError("vet402.com response is not a JSON object")
+        return payload
 
     async def _fetch(self, method: str, url: str) -> tuple[int, httpx.Headers, bytes]:
         """GET or POST a vetted URL with no body, no redirects and a size cap.
