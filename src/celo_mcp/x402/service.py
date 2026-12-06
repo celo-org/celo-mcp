@@ -19,6 +19,7 @@ import binascii
 import ipaddress
 import json
 import logging
+import os
 import socket
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -196,8 +197,14 @@ class X402Service:
                     f"{' or '.join(SUPPORTED_METHODS)}."
                 )
             params["method"] = method
+        # Optional: with CELO_MCP_VET402_API_KEY set, the same read is sent with
+        # the key so vet402 can attribute it. The key goes only to vet402.com.
+        api_key = os.environ.get("CELO_MCP_VET402_API_KEY", "").strip()
+        extra_headers = {"Authorization": f"Bearer {api_key}"} if api_key else None
         status, headers, body = await self._fetch(
-            "GET", "https://vet402.com/api/v1/check?" + urlencode(params)
+            "GET",
+            "https://vet402.com/api/v1/check?" + urlencode(params),
+            extra_headers=extra_headers,
         )
         if status != 200:
             retry_after = headers.get("retry-after") if status == 429 else None
@@ -211,7 +218,9 @@ class X402Service:
             raise ValueError("vet402.com response is not a JSON object")
         return payload
 
-    async def _fetch(self, method: str, url: str) -> tuple[int, httpx.Headers, bytes]:
+    async def _fetch(
+        self, method: str, url: str, extra_headers: dict[str, str] | None = None
+    ) -> tuple[int, httpx.Headers, bytes]:
         """GET or POST a vetted URL with no body, no redirects and a size cap.
 
         The whole exchange, DNS included, runs under one deadline.
@@ -219,6 +228,10 @@ class X402Service:
         # Only an Accept header. In particular nothing in PAYMENT_HEADERS: this
         # request must read the terms, never settle them.
         headers = {"Accept": "application/json"}
+        if extra_headers:
+            if urlsplit(url).hostname != "vet402.com":
+                raise ValueError("extra headers are only sent to vet402.com")
+            headers.update(extra_headers)
         assert not PAYMENT_HEADERS & {h.lower() for h in headers}
 
         host = urlsplit(url).hostname or "<no host>"

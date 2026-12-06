@@ -772,3 +772,28 @@ async def test_check_seller_rejects_unsupported_method_before_any_request():
         await service.check_seller(SELLER_URL, "DELETE")
 
     assert seen == []
+
+
+async def test_check_seller_sends_the_vet402_key_only_when_set(monkeypatch):
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"recommendation": "ALLOW"})
+
+    service = X402Service(transport=httpx.MockTransport(handler))
+    monkeypatch.delenv("CELO_MCP_VET402_API_KEY", raising=False)
+    await service.check_seller(SELLER_URL)
+    monkeypatch.setenv("CELO_MCP_VET402_API_KEY", "test-key")
+    await service.check_seller(SELLER_URL)
+    assert "authorization" not in seen[0].headers
+    assert seen[1].headers["authorization"] == "Bearer test-key"
+    assert seen[1].headers["host"] == "vet402.com"
+
+
+async def test_extra_headers_never_go_to_a_seller():
+    transport = httpx.MockTransport(lambda r: httpx.Response(200))
+    service = X402Service(transport=transport)
+    key = {"Authorization": "Bearer k"}
+    with pytest.raises(ValueError, match="only sent to vet402.com"):
+        await service._fetch("GET", SELLER_URL, extra_headers=key)
