@@ -307,7 +307,6 @@ agent can decide whether to pay from its own wallet.
 
 28. **check_x402_seller**
     - Parameters: `url`, `method` (optional, GET or POST)
-    - Works without a key. If `CELO_MCP_VET402_API_KEY` is set, the request to vet402.com carries it so the call is attributed to you. The key is never sent to the seller.
 
 #### Faucet Operations
 
