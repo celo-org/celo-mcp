@@ -5,7 +5,7 @@ formats of x402 v1 and v2, so a client sees one model whichever version the
 seller speaks. Fields the protocol may add later are kept in ``extra``.
 """
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -151,4 +151,69 @@ class X402PaymentRequirements(BaseModel):
             "decoded or had no usable offer, when some offers were skipped, or "
             "when the seller included an error message"
         ),
+    )
+
+
+class X402SellerDelivery(BaseModel):
+    """vet402's count of its own paid attempts on a URL."""
+
+    paid_attempts: int | None = Field(
+        None, description="Paid attempts vet402 made in the window"
+    )
+    delivered: int | None = Field(
+        None, description="Attempts where the payment settled and content came back"
+    )
+    settled_not_delivered: int | None = Field(
+        None, description="Attempts where the payment settled but no content came back"
+    )
+    window_days: int | None = Field(None, description="Length of the window in days")
+    last_attempt_at: str | None = Field(
+        None, description="ISO 8601 time of the last paid attempt"
+    )
+
+
+class X402SellerTerms(BaseModel):
+    """The terms vet402 actually paid on its last verified purchase."""
+
+    network: str | None = Field(None, description="Network id, e.g. eip155:42220")
+    pay_to: str | None = Field(None, description="Address the payment went to")
+    asset: str | None = Field(None, description="ERC-20 contract address")
+    amount: str | None = Field(
+        None, description="Price in the asset's atomic units, as a decimal string"
+    )
+
+
+class X402SellerRecord(BaseModel):
+    """vet402's record for an x402 URL, reduced to a fixed set of fields.
+
+    Only the fields below are read from vet402's response; everything else it
+    sends (free text, links, offers) is dropped before it reaches the agent.
+    """
+
+    status: Literal["allow", "warn", "block", "unknown"] = Field(
+        ...,
+        description=(
+            "allow, warn or block as vet402 recommends; unknown when vet402 "
+            "has not paid this URL. unknown says nothing about the seller."
+        ),
+    )
+    not_in_catalog: bool = Field(
+        ..., description="True when the URL is in none of the catalogs vet402 reads"
+    )
+    reason_codes: list[str] = Field(
+        default_factory=list,
+        description="Short machine codes behind the status, e.g. l1_delivered",
+    )
+    delivery: X402SellerDelivery | None = Field(
+        None, description="vet402's paid attempts on this URL"
+    )
+    verified_terms: X402SellerTerms | None = Field(
+        None,
+        description=(
+            "Terms vet402 paid; compare with get_x402_payment_requirements "
+            "before paying"
+        ),
+    )
+    record_url: str | None = Field(
+        None, description="The public record on vet402.com, when there is one"
     )

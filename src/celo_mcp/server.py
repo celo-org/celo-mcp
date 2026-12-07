@@ -48,7 +48,11 @@ from .transactions import TransactionService
 from .transactions.models import GasFeeData, TransactionEstimate, TransactionRequest
 from .utils import setup_logging
 from .x402 import SUPPORTED_METHODS, X402Service
-from .x402.models import X402FacilitatorSupport, X402PaymentRequirements
+from .x402.models import (
+    X402FacilitatorSupport,
+    X402PaymentRequirements,
+    X402SellerRecord,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -800,12 +804,39 @@ def _tool_definitions() -> list[Tool]:
         ),
         Tool(
             name="check_x402_seller",
-            description="Read vet402's record for an x402 URL. Key-less, no payment.",
+            description=(
+                "Read vet402's record for an x402 URL before paying it. vet402 "
+                "is a third-party catalog, not part of Celo: it pays x402 URLs "
+                "itself and records whether the payment settled and content "
+                "came back. The URL you pass is sent to vet402.com "
+                "(GET https://vet402.com/api/v1/check, URL as a query "
+                "parameter, no key, no payment header). Returns status (allow, "
+                "warn, block or unknown), reason_codes, delivery counts, the "
+                "terms vet402 paid (network, pay_to, asset, amount) and a "
+                "record_url on vet402.com; nothing else from vet402's response "
+                "is passed through. `unknown` means vet402 has not paid this "
+                "URL; it says nothing about the seller. vet402 reads the CDP "
+                "Bazaar, Circle, MPP and Blocky402 catalogs today, none of "
+                "which lists Celo sellers, so most Celo URLs return unknown for "
+                "now. Compare verified_terms with get_x402_payment_requirements. "
+                "HTTPS on port 443 to public hosts only; redirects are not "
+                "followed; 10 second deadline; responses capped at 64 KiB. This "
+                "server never pays."
+            ),
             inputSchema={
                 "type": "object",
                 "properties": {
-                    "url": {"type": "string", "description": "Absolute https URL."},
-                    "method": {"type": "string", "enum": list(SUPPORTED_METHODS)},
+                    "url": {
+                        "type": "string",
+                        "description": (
+                            "HTTPS URL you are about to pay. It is sent to vet402.com."
+                        ),
+                    },
+                    "method": {
+                        "type": "string",
+                        "description": ("HTTP method you would pay the URL with."),
+                        "enum": list(SUPPORTED_METHODS),
+                    },
                 },
                 "required": ["url"],
             },
@@ -905,6 +936,7 @@ OUTPUT_MODELS: dict[str, type[BaseModel]] = {
     "get_agent_reputation": AgentReputation,
     "get_x402_payment_requirements": X402PaymentRequirements,
     "get_x402_facilitator_support": X402FacilitatorSupport,
+    "check_x402_seller": X402SellerRecord,
     "request_faucet_funds": FaucetRequestResult,
     "get_faucet_request_status": FaucetStatusResult,
 }

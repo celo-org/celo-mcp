@@ -6,6 +6,7 @@ from .models import (
     X402Kind,
     X402Offer,
     X402PaymentRequirements,
+    X402SellerRecord,
 )
 from .service import SUPPORTED_METHODS, X402Service
 
@@ -16,5 +17,6 @@ __all__ = [
     "X402Kind",
     "X402Offer",
     "X402PaymentRequirements",
+    "X402SellerRecord",
     "SUPPORTED_METHODS",
 ]
