@@ -19,15 +19,18 @@ import binascii
 import ipaddress
 import json
 import logging
+import re
 import socket
 from decimal import Decimal, InvalidOperation
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 import httpx
 
 from ..config.x402 import (
     MAINNET,
+    VET402_CHECK_URL,
+    VET402_RECORD_URL_PREFIX,
     get_facilitator_url,
     network_for_offer,
     normalize_network,
@@ -38,6 +41,9 @@ from .models import (
     X402Kind,
     X402Offer,
     X402PaymentRequirements,
+    X402SellerDelivery,
+    X402SellerRecord,
+    X402SellerTerms,
 )
 
 logger = logging.getLogger(__name__)
@@ -55,6 +61,15 @@ MAX_HEADER_BYTES = 16 * 1024
 # Serialised size of an offer's or kind's `extra`. Real ones are a few hundred
 # bytes; anything larger is padding that would only bloat the model's context.
 MAX_EXTRA_BYTES = 8 * 1024
+
+# Bounds on what check_x402_seller passes through from vet402. Reason codes are
+# short machine tokens; anything else is dropped rather than truncated.
+MAX_REASON_CODES = 16
+MAX_REASON_CODE_LENGTH = 64
+_REASON_CODE = re.compile(r"[A-Za-z0-9_.:-]+")
+MAX_SELLER_FIELD_LENGTH = 128
+MAX_RECORD_URL_LENGTH = 256
+_SELLER_STATUSES = {"allow", "warn", "block"}
 
 # x402 v2 puts the terms in this response header as base64 JSON. v1 puts them
 # in the JSON body under "accepts".
@@ -180,6 +195,44 @@ class X402Service:
             if isinstance(payload.get("signers"), dict)
             else {},
         )
+
+    async def check_seller(
+        self, url: str, method: str | None = None
+    ) -> X402SellerRecord:
+        """Read vet402's record for an x402 URL, keeping only fixed fields.
+
+        Sends one key-less GET to vet402.com with the URL as a query
+        parameter. The response is reduced to X402SellerRecord; every other
+        key vet402 returns is dropped.
+        """
+        parts = urlsplit(url if isinstance(url, str) else "")
+        if parts.scheme.lower() != "https" or not parts.hostname or "@" in parts.netloc:
+            raise ValueError("url must be an absolute https URL, without credentials")
+        params = {"url": url}
+        if method:
+            if not isinstance(method, str):
+                raise ValueError("method must be a string")
+            method = method.upper()
+            if method not in SUPPORTED_METHODS:
+                raise ValueError(
+                    f"Unsupported method: {method}. This tool only sends "
+                    f"{' or '.join(SUPPORTED_METHODS)}."
+                )
+            params["method"] = method
+        status, headers, body = await self._fetch(
+            "GET", f"{VET402_CHECK_URL}?{urlencode(params)}"
+        )
+        if status != 200:
+            retry_after = headers.get("retry-after") if status == 429 else None
+            extra = f"; Retry-After: {retry_after}" if retry_after else ""
+            raise ValueError(f"vet402.com returned HTTP {status}{extra}")
+        try:
+            payload = json.loads(body)
+        except ValueError as e:
+            raise ValueError(f"vet402.com returned invalid JSON: {e}") from e
+        if not isinstance(payload, dict):
+            raise ValueError("vet402.com response is not a JSON object")
+        return _parse_seller_record(payload)
 
     async def _fetch(self, method: str, url: str) -> tuple[int, httpx.Headers, bytes]:
         """GET or POST a vetted URL with no body, no redirects and a size cap.
@@ -599,3 +652,82 @@ def _string_list(value: Any) -> list[str]:
     if not isinstance(value, list):
         return []
     return [str(item) for item in value]
+
+
+def _parse_seller_record(payload: dict[str, Any]) -> X402SellerRecord:
+    """Reduce vet402's response to the whitelisted, bounded fields.
+
+    status is allow, warn or block only when vet402 gives that recommendation
+    for a URL that is in its catalog; otherwise it is unknown.
+    """
+    not_in_catalog = payload.get("not_in_catalog") is True
+    recommendation = payload.get("recommendation")
+    status = "unknown"
+    if not not_in_catalog and isinstance(recommendation, str):
+        if recommendation.lower() in _SELLER_STATUSES:
+            status = recommendation.lower()
+
+    reason_codes = [
+        code
+        for code in (payload.get("reason_codes") or [])
+        if isinstance(code, str)
+        and len(code) <= MAX_REASON_CODE_LENGTH
+        and _REASON_CODE.fullmatch(code)
+    ][:MAX_REASON_CODES]
+
+    delivery = payload.get("delivery")
+    terms = payload.get("verified_terms")
+    return X402SellerRecord(
+        status=status,
+        not_in_catalog=not_in_catalog,
+        reason_codes=reason_codes,
+        delivery=X402SellerDelivery(
+            paid_attempts=_count(delivery.get("paid_attempts")),
+            delivered=_count(delivery.get("delivered")),
+            settled_not_delivered=_count(delivery.get("settled_not_delivered")),
+            window_days=_count(delivery.get("window_days")),
+            last_attempt_at=_short_string(delivery.get("last_attempt_at")),
+        )
+        if isinstance(delivery, dict)
+        else None,
+        verified_terms=X402SellerTerms(
+            network=_short_string(terms.get("network")),
+            pay_to=_short_string(terms.get("pay_to")),
+            asset=_short_string(terms.get("asset")),
+            amount=_short_string(terms.get("amount")),
+        )
+        if isinstance(terms, dict)
+        else None,
+        record_url=_record_url(payload.get("record_url")),
+    )
+
+
+def _count(value: Any) -> int | None:
+    """A non-negative integer, or None."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return value
+
+
+def _short_string(value: Any) -> str | None:
+    """A bounded single-line string; integers become decimal strings."""
+    if isinstance(value, int) and not isinstance(value, bool):
+        value = str(value)
+    if not isinstance(value, str) or not value:
+        return None
+    if len(value) > MAX_SELLER_FIELD_LENGTH or not value.isprintable():
+        return None
+    return value
+
+
+def _record_url(value: Any) -> str | None:
+    """vet402's own record link, or None for anything not on vet402.com."""
+    if (
+        not isinstance(value, str)
+        or len(value) > MAX_RECORD_URL_LENGTH
+        or not value.startswith(VET402_RECORD_URL_PREFIX)
+        or not value.isprintable()
+        or any(c.isspace() for c in value)
+    ):
+        return None
+    return value

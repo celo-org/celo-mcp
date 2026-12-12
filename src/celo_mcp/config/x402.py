@@ -13,6 +13,12 @@ FACILITATOR_URLS = {
     TESTNET: "https://api.x402.sepolia.celo.org",
 }
 
+# vet402, a third-party catalog of paid x402 purchases, read by
+# check_x402_seller. One key-less GET; a record link is passed through only
+# when it points back at vet402.
+VET402_CHECK_URL = "https://vet402.com/api/v1/check"
+VET402_RECORD_URL_PREFIX = "https://vet402.com/"
+
 # How each network appears in a payment offer: CAIP-2 in x402 v2, a bare name
 # in v1. Both forms show up in the facilitator's own /supported list.
 NETWORK_IDS = {

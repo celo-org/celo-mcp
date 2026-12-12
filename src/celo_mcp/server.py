@@ -48,7 +48,11 @@ from .transactions import TransactionService
 from .transactions.models import GasFeeData, TransactionEstimate, TransactionRequest
 from .utils import setup_logging
 from .x402 import SUPPORTED_METHODS, X402Service
-from .x402.models import X402FacilitatorSupport, X402PaymentRequirements
+from .x402.models import (
+    X402FacilitatorSupport,
+    X402PaymentRequirements,
+    X402SellerRecord,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -798,6 +802,45 @@ def _tool_definitions() -> list[Tool]:
                 "required": [],
             },
         ),
+        Tool(
+            name="check_x402_seller",
+            description=(
+                "Read vet402's record for an x402 URL before paying it. vet402 "
+                "is a third-party catalog, not part of Celo: it pays x402 URLs "
+                "itself and records whether the payment settled and content "
+                "came back. The URL you pass is sent to vet402.com "
+                "(GET https://vet402.com/api/v1/check, URL as a query "
+                "parameter, no key, no payment header). Returns status (allow, "
+                "warn, block or unknown), reason_codes, delivery counts, the "
+                "terms vet402 paid (network, pay_to, asset, amount) and a "
+                "record_url on vet402.com; nothing else from vet402's response "
+                "is passed through. `unknown` means vet402 has not paid this "
+                "URL; it says nothing about the seller. vet402's catalog "
+                "includes the CDP Bazaar, Circle, MPP and Blocky402 catalogs "
+                "and the Celo facilitator's discovery list (api.x402.celo.org). "
+                "Compare verified_terms with get_x402_payment_requirements. "
+                "HTTPS on port 443 to public hosts only; redirects are not "
+                "followed; 10 second deadline; responses capped at 64 KiB. This "
+                "server never pays."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "url": {
+                        "type": "string",
+                        "description": (
+                            "HTTPS URL you are about to pay. It is sent to vet402.com."
+                        ),
+                    },
+                    "method": {
+                        "type": "string",
+                        "description": ("HTTP method you would pay the URL with."),
+                        "enum": list(SUPPORTED_METHODS),
+                    },
+                },
+                "required": ["url"],
+            },
+        ),
         # Faucet operations
         Tool(
             name="request_faucet_funds",
@@ -893,6 +936,7 @@ OUTPUT_MODELS: dict[str, type[BaseModel]] = {
     "get_agent_reputation": AgentReputation,
     "get_x402_payment_requirements": X402PaymentRequirements,
     "get_x402_facilitator_support": X402FacilitatorSupport,
+    "check_x402_seller": X402SellerRecord,
     "request_faucet_funds": FaucetRequestResult,
     "get_faucet_request_status": FaucetStatusResult,
 }
@@ -935,6 +979,7 @@ TOOL_TITLES: dict[str, str] = {
     "get_agent_reputation": "ERC-8004 agent reputation",
     "get_x402_payment_requirements": "x402 payment terms of a URL",
     "get_x402_facilitator_support": "x402 facilitator supported assets",
+    "check_x402_seller": "x402 seller record",
     "request_faucet_funds": "Request testnet CELO",
     "get_faucet_request_status": "Faucet request status",
 }
@@ -1137,6 +1182,7 @@ TOOL_HANDLERS: dict[str, Callable[[dict[str, Any]], Awaitable[Any]]] = {
     "get_x402_facilitator_support": (
         lambda a: x402_service.get_facilitator_support(a.get("network", "mainnet"))
     ),
+    "check_x402_seller": lambda a: x402_service.check_seller(a["url"], a.get("method")),
     # Faucet
     "request_faucet_funds": lambda a: faucet_service.request_funds(
         a["beneficiary"], a.get("network", "celo-sepolia"), a.get("wait", True)
