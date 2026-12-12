@@ -308,7 +308,7 @@ agent can decide whether to pay from its own wallet.
 28. **check_x402_seller**
 
     - Read [vet402](https://vet402.com)'s record for an x402 URL before paying it. vet402 is a third-party catalog, not part of Celo; the URL you pass is sent to `https://vet402.com/api/v1/check` in one key-less GET with only an `Accept` header
-    - Returns `status` (`allow`, `warn`, `block` or `unknown`), `not_in_catalog`, `reason_codes`, `delivery` counts, `verified_terms` (network, `pay_to`, asset, `amount`) and `record_url` (vet402.com links only). Every other field in vet402's response is dropped. `unknown` means vet402 has not paid this URL; it says nothing about the seller. vet402 reads the CDP Bazaar, Circle, MPP and Blocky402 catalogs today, none of which lists Celo sellers, so most Celo URLs return `unknown` for now
+    - Returns `status` (`allow`, `warn`, `block` or `unknown`), `not_in_catalog`, `reason_codes`, `delivery` counts, `verified_terms` (network, `pay_to`, asset, `amount`) and `record_url` (vet402.com links only). Every other field in vet402's response is dropped. `unknown` means vet402 has not paid this URL; it says nothing about the seller. vet402's catalog includes the CDP Bazaar, Circle, MPP and Blocky402 catalogs and the Celo facilitator's discovery list (`api.x402.celo.org`)
     - Same request limits as `get_x402_payment_requirements`: HTTPS on port 443, public hosts, no redirects, one 10 s deadline, response capped at 64 KiB
     - Parameters: `url`, `method` (optional, GET or POST)
 
